@@ -1,5 +1,7 @@
-import { Application, Container, Graphics, Text, Sprite, Texture, TilingSprite } from 'pixi.js';
-import { COLS, ROWS, SIZE, hexToPixel, pixelToHex, inBounds } from '../engine/hex.js';
+import { Application, Container, Graphics, Text, Sprite, Texture, TilingSprite, DisplacementFilter } from 'pixi.js';
+import { COLS, ROWS, SIZE, hexToPixel, pixelToHex, inBounds, line } from '../engine/hex.js';
+import { hpLeft, hpMax } from '../engine/combat.js';
+import { shipCanvas, shipTier, enginesOf, lightsOf, planetCanvas } from './shipart.js';
 import { sfx } from './sound.js';
 import { settings } from './storage.js';
 
@@ -45,30 +47,22 @@ function glowTexture() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return Texture.from(c);
 }
 
-/* ---------- ship hulls (drawn pointing +x, ~1 unit = SIZE) ---------- */
-function drawHull(g, type, col, foe) {
-  const s = SIZE * 0.82, P = (pts) => pts.map((v) => v * s);
-  const dark = mix(0x0a1014, col, 0.38), hi = mix(col, 0xffffff, 0.55);
-  if (type === 'solar') {
-    // solar panel wings
-    for (const sgn of [-1, 1]) {
-      g.rect(-0.55 * s, sgn > 0 ? 0.28 * s : -0.98 * s, 0.75 * s, 0.7 * s).fill({ color: 0x24407a }).stroke({ width: 1.2, color: col });
-      for (let i = 1; i < 4; i++) g.moveTo(-0.55 * s + i * 0.1875 * s, sgn > 0 ? 0.28 * s : -0.98 * s).lineTo(-0.55 * s + i * 0.1875 * s, sgn > 0 ? 0.98 * s : -0.28 * s);
-      g.moveTo(-0.55 * s, sgn * 0.63 * s).lineTo(0.2 * s, sgn * 0.63 * s);
-      g.stroke({ width: 0.7, color: col, alpha: 0.55 });
-      g.moveTo(-0.15 * s, sgn * 0.12 * s).lineTo(-0.15 * s, sgn * 0.28 * s).stroke({ width: 2, color: col, alpha: 0.8 });
-    }
-    g.poly(P([0.95, 0, 0.35, -0.2, -0.75, -0.2, -0.85, 0, -0.75, 0.2, 0.35, 0.2])).fill({ color: dark }).stroke({ width: 1.6, color: col });
-  } else if (foe) {
-    g.poly(P([1.0, 0, 0.2, -0.28, 0.55, -0.9, -0.6, -0.5, -0.8, -0.2, -0.65, 0, -0.8, 0.2, -0.6, 0.5, 0.55, 0.9, 0.2, 0.28])).fill({ color: dark }).stroke({ width: 1.6, color: col });
-    g.moveTo(0.55 * s, -0.9 * s).lineTo(0.95 * s, -0.75 * s).moveTo(0.55 * s, 0.9 * s).lineTo(0.95 * s, 0.75 * s).stroke({ width: 1.4, color: col });
-  } else {
-    g.poly(P([1.05, 0, 0.1, -0.24, -0.45, -0.95, -0.7, -0.9, -0.55, -0.25, -0.8, 0, -0.55, 0.25, -0.7, 0.9, -0.45, 0.95, 0.1, 0.24])).fill({ color: dark }).stroke({ width: 1.6, color: col });
-    g.moveTo(-0.1 * s, -0.4 * s).lineTo(0.35 * s, -0.12 * s).moveTo(-0.1 * s, 0.4 * s).lineTo(0.35 * s, 0.12 * s).stroke({ width: 0.8, color: col, alpha: 0.6 });
+function shockTexture() {
+  // Displacement map of an outward-pushing ring (red = x offset, green = y offset, 128 = none)
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d'), img = g.createImageData(n, n), d = img.data;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = ((x + 0.5) / n) * 2 - 1, dy = ((y + 0.5) / n) * 2 - 1, r = Math.hypot(dx, dy), i = (y * n + x) * 4;
+    const m = r > 0.5 && r < 1 ? Math.sin(((r - 0.5) / 0.5) * Math.PI) : 0, a = Math.atan2(dy, dx);
+    d[i] = 128 + 127 * m * Math.cos(a); d[i + 1] = 128 + 127 * m * Math.sin(a); d[i + 2] = 128; d[i + 3] = 255;
   }
-  g.moveTo(-0.5 * s, 0).lineTo(0.8 * s, 0).stroke({ width: 1, color: hi, alpha: 0.7 });
-  g.ellipse(0.38 * s, 0, 0.19 * s, 0.09 * s).fill({ color: 0xffffff, alpha: 0.95 });
+  g.putImageData(img, 0, 0); return Texture.from(c);
 }
+function dustTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  for (let i = 0; i < 26; i++) { const x = Math.random() * 512, y = Math.random() * 512, r = rnd(1, 2.6); const gr = g.createRadialGradient(x, y, 0, x, y, r * 3); gr.addColorStop(0, 'rgba(190,225,255,0.5)'); gr.addColorStop(1, 'rgba(190,225,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * 3, 0, 7); g.fill(); }
+  return Texture.from(c);
+}
+const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
 export class Board {
   async init(el, handlers) {
@@ -81,20 +75,28 @@ export class Board {
     this.bg = new Container();
     this.far = new TilingSprite({ texture: starTexture(512, 260, 0.3, 0.9, 0.2, 0.6), width: 10, height: 10 });
     this.near = new TilingSprite({ texture: starTexture(512, 40, 0.8, 1.7, 0.5, 1, true), width: 10, height: 10 });
-    this.bg.addChild(this.far, this.near);
+    this.decor = new Container(); this.buildDecor();
+    this.bg.addChild(this.far, this.decor, this.near);
     this.shaker = new Container();
-    this.app.stage.addChild(this.bg, this.shaker);
+    this.dust = new TilingSprite({ texture: dustTexture(), width: 10, height: 10 }); this.dust.alpha = 0.35; this.dust.blendMode = 'add';
+    this.app.stage.addChild(this.bg, this.shaker, this.dust);
     const w = (this.world = new Container());
     this.shaker.addChild(w);
     this.nebula = new Sprite(); this.grid = new Graphics(); this.edge = new Graphics(); this.overlay = new Graphics(); this.rangeG = new Graphics();
-    this.reticle = new Graphics(); this.hover = new Graphics(); this.tokens = new Container(); this.fx = new Container();
+    this.reticle = new Graphics(); this.hover = new Graphics(); this.ghost = new Sprite(); this.ghost.anchor.set(0.5); this.ghost.visible = false; this.ghost.alpha = 0.45;
+    this.wreck = new Container(); this.tokens = new Container(); this.fx = new Container();
     this.pNorm = new Graphics(); this.pAdd = new Graphics(); this.pAdd.blendMode = 'add';
     this.fxAdd = new Container(); this.fxAdd.blendMode = 'add';
-    w.addChild(this.nebula, this.grid, this.edge, this.overlay, this.rangeG, this.reticle, this.hover, this.pNorm, this.tokens, this.fx, this.fxAdd, this.pAdd);
+    w.addChild(this.nebula, this.grid, this.edge, this.overlay, this.rangeG, this.reticle, this.hover, this.ghost, this.pNorm, this.wreck, this.tokens, this.fx, this.fxAdd, this.pAdd);
     this.drawStatic();
     this.ships = {}; this.missiles = {}; this.dead = new Set(); this.shielded = {};
-    this.parts = []; this.rings = []; this.shake = 0; this.time = 0;
-    this.app.ticker.add((tk) => this.tick(tk.deltaMS / 1000));
+    this.parts = []; this.rings = []; this.arcs = []; this.shake = 0; this.time = 0; this.ts = 1; this.slow = 0; this.stop = 0; this.zt = null; this.burns = [];
+    try { // refraction shockwave for the big blasts
+      this.dispS = new Sprite(shockTexture()); this.dispS.anchor.set(0.5); this.dispS.renderable = false; w.addChild(this.dispS);
+      this.dispF = new DisplacementFilter({ sprite: this.dispS, scale: 0 }); this.dispF.resolution = this.app.renderer.resolution;
+    } catch { this.dispF = null; }
+    this.ovl = document.createElement('div'); this.ovl.className = 'board-ovl'; el.appendChild(this.ovl);
+    this.app.ticker.add((tk) => this.tick(Math.min(0.05, tk.deltaMS / 1000)));
     this.setupInput();
   }
   destroy() { try { this.app.destroy(true, { children: true }); } catch {} }
@@ -121,25 +123,57 @@ export class Board {
     for (const [x, y, sx, sy] of [[-10, -10, 1, 1], [W + 10, -10, -1, 1], [-10, H + 10, 1, -1], [W + 10, H + 10, -1, -1]]) e.moveTo(x + sx * k, y).lineTo(x, y).lineTo(x, y + sy * k).stroke({ width: 3, color: 0x8fe8ff, alpha: 0.85 });
   }
 
+  /* ---------- far-away scenery that drifts with parallax ---------- */
+  buildDecor() {
+    const sun = new Container();
+    for (const [sz, a, tint] of [[760, 0.28, 0xff9a4a], [340, 0.5, 0xffc070], [120, 1, 0xfff4d0]]) { const s = new Sprite(this.glowTex); s.anchor.set(0.5); s.width = s.height = sz; s.alpha = a; s.tint = tint; s.blendMode = 'add'; sun.addChild(s); }
+    const flare = new Graphics(); flare.rect(-300, -0.75, 600, 1.5).fill({ color: 0xffe0b0, alpha: 0.4 }).rect(-0.75, -130, 1.5, 260).fill({ color: 0xffe0b0, alpha: 0.3 }); flare.blendMode = 'add'; sun.addChild(flare);
+    const mk = (R, o) => { const p = planetCanvas(R, o), s = new Sprite(Texture.from(p.c)); s.anchor.set(0.5); s.width = s.height = p.size; return s; };
+    this.sun = sun; this.giant = mk(170, { ring: true }); this.moon = mk(34, { a: '#cfd8e6', b: '#6a7890', d: '#141a26', bands: 5, halo: 'rgba(170,200,255,0.25)' });
+    this.giant.alpha = 0.6; this.moon.alpha = 0.8; this.decor.addChild(sun, this.giant, this.moon);
+  }
+
   /* ---------- per-frame: parallax, pulses, particles, shake ---------- */
-  tick(dt) {
+  tick(rdt) {
+    // time scale: brief hit-stop on impacts, slow motion on a kill
+    if (this.stop > 0) { this.stop -= rdt; this.ts = 0.06; } else if (this.slow > 0) { this.slow -= rdt; this.ts = 0.28; } else this.ts = Math.min(1, this.ts + rdt * 2.5);
+    const dt = rdt * this.ts;
     this.time += dt;
+    if (this.zt) { const cur = this.world.scale.x, f = Math.pow(this.zt.s / cur, Math.min(1, rdt * 14)); this.zoomAt(this.zt.cx, this.zt.cy, f, true); if (Math.abs(this.zt.s / this.world.scale.x - 1) < 0.003) this.zt = null; }
     const sw = this.app.screen.width, sh = this.app.screen.height, w = this.world;
     for (const L of [this.far, this.near]) { if (L.width !== sw) L.width = sw; if (L.height !== sh) L.height = sh; }
     this.far.tilePosition.set(w.x * 0.08 - this.time * 2, w.y * 0.08);
     this.near.tilePosition.set(w.x * 0.22 - this.time * 5, w.y * 0.22);
+    if (this.dust.width !== sw) this.dust.width = sw; if (this.dust.height !== sh) this.dust.height = sh;
+    this.dust.tilePosition.set(w.x * 1.35 - this.time * 9, w.y * 1.35 + this.time * 3);
+    this.decor.position.set(w.x * 0.12, w.y * 0.12);
+    this.sun.position.set(sw * 0.86 + 40, sh * 0.1); this.sun.children[3].rotation = 0.25; this.sun.scale.set(1 + 0.03 * Math.sin(this.time * 0.7));
+    this.giant.position.set(sw * 0.06 + 20, sh * 0.96 + 80); this.moon.position.set(sw * 0.32 + Math.cos(this.time * 0.05) * 60, sh * 0.8 + Math.sin(this.time * 0.05) * 20 + 80);
+    if (this.sh) { const S = this.sh; S.t += dt; const k = Math.min(1, S.t / S.dur), e = 1 - (1 - k) * (1 - k); this.dispS.width = this.dispS.height = 2 * S.R * e + 8; this.dispF.scale.set(S.str * (1 - k) * w.scale.x); if (k >= 1) { w.filters = null; this.sh = null; } }
     this.overlay.alpha = 0.75 + 0.25 * Math.sin(this.time * 4);
     this.reticle.rotation += dt * 0.8; this.reticle.scale.set(1 + 0.06 * Math.sin(this.time * 6));
     for (const side in this.ships) {
       const t = this.ships[side];
-      t.glow.alpha = 0.45 + 0.15 * Math.sin(this.time * 2.5 + (side === 'ai' ? 1.5 : 0));
+      const ph = side === 'ai' ? 1.5 : 0;
+      t.glow.alpha = 0.45 + 0.15 * Math.sin(this.time * 2.5 + ph);
+      t.body.y = Math.sin(this.time * 1.7 + ph) * 1.1; t.body.x = Math.cos(this.time * 1.1 + ph) * 0.6;
+      const on = (this.time * 1.2 + ph) % 1 < 0.18; for (const l of t.lights) l.alpha = on ? 1 : 0.15;
+      const f = t.hpFrac ?? 1;
+      if (t.visible && f < 0.6) { // battle damage: smoke, then fire and arcing
+        if (Math.random() < dt * (f < 0.3 ? 16 : 6)) this.emit('smoke', t.x, t.y, 1, { jit: 6, vmin: 4, vmax: 18, lmin: 0.8, lmax: 1.7, rmin: 2.5, rmax: 5, drag: 0.975 });
+        if (f < 0.3 && Math.random() < dt * 14) this.emit('glow', t.x, t.y, 1, { jit: 6, color: [0xff7a2a, 0xffc060, 0xff4a1a], vmin: 6, vmax: 34, lmin: 0.25, lmax: 0.6, rmin: 1.5, rmax: 3.2 });
+        if (Math.random() < dt * (f < 0.3 ? 3 : 0.8)) { const pts = [], a = rnd(0, 6.28); let x = t.x + rnd(-6, 6), y = t.y + rnd(-6, 6); for (let i = 0; i < 5; i++) { pts.push(x, y); x += Math.cos(a) * 5 + rnd(-5, 5); y += Math.sin(a) * 5 + rnd(-5, 5); } this.arcs.push({ pts, life: 0.12 }); this.emit('streak', t.x, t.y, 3, { color: [0xbfe8ff, 0xffffff], vmin: 60, vmax: 160, lmin: 0.15, lmax: 0.3, rmin: 1, rmax: 1.5 }); }
+      }
       t.ring.rotation += dt * (side === 'ai' ? -0.6 : 0.6);
       t.body.rotation = lerpAng(t.body.rotation, t.face, Math.min(1, dt * 12));
       t.thrust = Math.max(0.18, t.thrust - dt * 1.5);
-      t.flame.scale.set(t.thrust * (0.8 + Math.random() * 0.4), 0.8 + Math.random() * 0.25);
+      for (const fl of t.flames) fl.scale.set(t.thrust * (0.8 + Math.random() * 0.4), 0.8 + Math.random() * 0.25);
       t.shield.alpha = Math.max(0, t.shield.alpha - dt * 2); t.shield.scale.set(1 + (1 - t.shield.alpha) * 0.15);
     }
-    for (const id in this.missiles) { const m = this.missiles[id]; m.blink.alpha = Math.sin(this.time * 12 + +id) > 0 ? 1 : 0.2; }
+    for (const id in this.missiles) { const m = this.missiles[id]; m.blink.alpha = Math.sin(this.time * 12 + +id) > 0 ? 1 : 0.2; const k = (this.time * 1.4 + +id * 0.3) % 1; m.warn.scale.set(0.4 + k * 1.3); m.warn.alpha = (1 - k) * 0.9; }
+    for (const p of this.wreck.children) { p.x += p.vx * dt; p.y += p.vy * dt; p.rotation += p.vr * dt; p.vx *= 0.995; p.vy *= 0.995; }
+    for (const B of this.burns) { B.t -= dt; if (Math.random() < dt * 20) this.emit('glow', B.x, B.y, 1, { jit: B.r, color: [0xff7a2a, 0xffc060, 0xff3a1a], vmin: 4, vmax: 40, lmin: 0.4, lmax: 1.1, rmin: 1.5, rmax: 3.5 }); if (Math.random() < dt * 8) this.emit('smoke', B.x, B.y, 1, { jit: B.r, vmin: 4, vmax: 22, lmin: 1, lmax: 2.2, rmin: 4, rmax: 9, drag: 0.98 }); }
+    this.burns = this.burns.filter((B) => B.t > 0);
     // particles
     const pa = this.pAdd, pn = this.pNorm; pa.clear(); pn.clear();
     for (const p of this.parts) {
@@ -152,14 +186,16 @@ export class Board {
       else pa.circle(p.x, p.y, p.r * (0.4 + k * 0.6)).fill({ color: p.color, alpha: k });
     }
     this.parts = this.parts.filter((p) => p.life > 0);
+    for (const a of this.arcs) { a.life -= dt; pa.moveTo(a.pts[0], a.pts[1]); for (let i = 2; i < a.pts.length; i += 2) pa.lineTo(a.pts[i], a.pts[i + 1]); pa.stroke({ width: 1.4, color: 0xcfeeff, alpha: 0.9 }); }
+    this.arcs = this.arcs.filter((a) => a.life > 0);
     for (const r of this.rings) {
       r.t += dt; const k = Math.min(1, r.t / r.dur), e = 1 - Math.pow(1 - k, 3);
-      pa.circle(r.x, r.y, r.r * e).stroke({ width: r.w * (1 - k) + 1, color: r.color, alpha: (1 - k) * r.a });
+      pa.circle(r.x, r.y, r.r * e).stroke({ width: (r.w * (1 - k) + 1) * 2.6, color: r.color, alpha: (1 - k) * r.a * 0.22 }).circle(r.x, r.y, r.r * e).stroke({ width: r.w * (1 - k) * 0.45 + 1, color: r.color, alpha: (1 - k) * r.a });
       if (r.fill) pa.circle(r.x, r.y, r.r * e * 0.9).fill({ color: r.color, alpha: (1 - k) * 0.12 });
     }
     this.rings = this.rings.filter((r) => r.t < r.dur);
     // screen shake
-    if (this.shake > 0.1) { this.shaker.position.set(rnd(-1, 1) * this.shake, rnd(-1, 1) * this.shake); this.shake *= Math.pow(0.0015, dt); }
+    if (this.shake > 0.1) { this.shaker.position.set(rnd(-1, 1) * this.shake, rnd(-1, 1) * this.shake); this.shake *= Math.pow(0.0015, rdt); }
     else if (this.shake) { this.shake = 0; this.shaker.position.set(0, 0); }
   }
   emit(kind, x, y, n, o = {}) {
@@ -174,6 +210,12 @@ export class Board {
     this.tween(ms, (k) => { s.alpha = 1 - k; s.scale.set((r * 2 / 64) * (1 + k * 0.5)); }).then(() => s.destroy());
   }
   bump(n) { if (settings.reduceShake) return; this.shake = Math.max(this.shake, n); }
+  hitStop(s = 0.07) { if (!settings.fast) this.stop = Math.max(this.stop, s); }
+  shock(x, y, R, dur = 0.8, str = 40) { if (!this.dispF) return; this.sh = { R, t: 0, dur, str }; this.dispS.position.set(x, y); this.dispS.width = this.dispS.height = 8; this.world.filters = [this.dispF]; }
+  screenFlash(kind, ms = 400, peak = 0.7) { try { this.ovl.className = 'board-ovl ' + kind; this.ovl.animate([{ opacity: peak }, { opacity: 0 }], { duration: settings.fast ? ms * 0.5 : ms, easing: 'ease-out' }); } catch {} }
+  implode(x, y, n, color) { for (let i = 0; i < n; i++) { const a = rnd(0, 6.283), r = rnd(14, 30), life = rnd(0.12, 0.2); this.parts.push({ kind: 'glow', x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, vx: (-Math.cos(a) * r) / life, vy: (-Math.sin(a) * r) / life, life, max: life, r: rnd(1, 2.2), color, drag: 1 }); } }
+  /** A sonar-style pulse from a ship, used to mark whose turn it is. */
+  ping(side) { const t = this.ships[side]; if (!t || !t.visible) return; const col = side === 'ai' ? 0xff5a5a : 0x5af090; this.ring(t.x, t.y, SIZE * 4.5, { color: col, dur: 0.8, w: 3, a: 0.8 }); this.tween(180, () => {}).then(() => this.ring(t.x, t.y, SIZE * 4.5, { color: col, dur: 0.8, w: 2, a: 0.5 })); }
 
   setupInput() {
     const c = this.app.canvas, w = this.world;
@@ -194,32 +236,65 @@ export class Board {
     const up = (e) => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null; if (down && !moved) { const h = toHex(e); if (inBounds(h)) this.h.onClick?.(h); } down = null; };
     c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
     c.addEventListener('pointerleave', () => { this.showHover(null); this.h.onHover?.(null); });
-    c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+    c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomTo(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 1 / 1.25); }, { passive: false });
   }
-  zoomAt(cx, cy, f) {
+  zoomTo(cx, cy, f) { const base = this.zt ? this.zt.s : this.world.scale.x; this.zt = { cx, cy, s: Math.min(3, Math.max(0.25, base * f)) }; }
+  zoomAt(cx, cy, f, keep) {
+    if (!keep) this.zt = null;
     const w = this.world, r = this.app.canvas.getBoundingClientRect();
     const ns = Math.min(3, Math.max(0.25, w.scale.x * f)); f = ns / w.scale.x;
     const px = cx - r.left, py = cy - r.top;
     w.x = px - (px - w.x) * f; w.y = py - (py - w.y) * f; w.scale.set(ns); this.clamp();
   }
-  zoomBy(f) { const r = this.app.canvas.getBoundingClientRect(); this.zoomAt(r.left + r.width / 2, r.top + r.height / 2, f); }
+  zoomBy(f) { const r = this.app.canvas.getBoundingClientRect(); this.zoomTo(r.left + r.width / 2, r.top + r.height / 2, f); }
+  /** Ease the camera so world point (px,py) is centred, optionally changing zoom. */
+  panTo(px, py, scale, ms = 450) {
+    const w = this.world; this.zt = null;
+    const s0 = w.scale.x, s1 = scale ?? s0, x0 = w.x, y0 = w.y, sw = this.app.screen.width, sh = this.app.screen.height;
+    const t = this.clampXY(sw / 2 - px * s1, sh / 2 - py * s1, s1);
+    return this.tween(ms, (k) => { const e = ease(k); w.scale.set(s0 + (s1 - s0) * e); w.x = x0 + (t.x - x0) * e; w.y = y0 + (t.y - y0) * e; });
+  }
+  camSave() { const w = this.world; return { x: w.x, y: w.y, s: w.scale.x }; }
+  /** Glide back to a saved view (after the camera pulled out to follow a long shot). */
+  camRestore(c) {
+    const w = this.world, x0 = w.x, y0 = w.y, s0 = w.scale.x; this.zt = null;
+    if (Math.abs(x0 - c.x) + Math.abs(y0 - c.y) < 2 && Math.abs(s0 - c.s) < 0.005) return Promise.resolve();
+    return this.tween(420, (k) => { const e = ease(k); w.scale.set(s0 + (c.s - s0) * e); w.x = x0 + (c.x - x0) * e; w.y = y0 + (c.y - y0) * e; });
+  }
+  glideTo(h, scale) { const p = hexToPixel(h.col, h.row); return this.panTo(p.x, p.y, scale, 500); }
+  /** If any of these hexes is off-screen, glide (and zoom out if needed) until all are in view. */
+  async ensure(...hexes) {
+    const w = this.world, sw = this.app.screen.width, sh = this.app.screen.height, m = Math.min(90, sw * 0.12), pts = hexes.filter(Boolean).map((h) => hexToPixel(h.col, h.row));
+    if (!pts.length) return;
+    if (pts.every((p) => { const x = p.x * w.scale.x + w.x, y = p.y * w.scale.y + w.y; return x > m && x < sw - m && y > m && y < sh - m; })) return;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+    const s = Math.max(0.3, Math.min(w.scale.x, (sw - 2 * m - 30) / Math.max(1, bw), (sh - 2 * m - 30) / Math.max(1, bh)));
+    await this.panTo((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, s, 380);
+  }
   centerOn(h, scale) {
-    const w = this.world; if (scale) w.scale.set(scale);
+    const w = this.world; this.zt = null; if (scale) w.scale.set(scale);
     const p = hexToPixel(h.col, h.row);
     w.x = this.app.screen.width / 2 - p.x * w.scale.x; w.y = this.app.screen.height / 2 - p.y * w.scale.y;
     this.clamp();
   }
-  clamp() {
-    const w = this.world, sw = this.app.screen.width, sh = this.app.screen.height, m = 40;
-    const mw = this.W * w.scale.x, mh = this.H * w.scale.y;
-    w.x = mw + 2 * m < sw ? (sw - mw) / 2 : Math.min(m, Math.max(sw - mw - m, w.x));
-    w.y = mh + 2 * m < sh ? (sh - mh) / 2 : Math.min(m, Math.max(sh - mh - m, w.y));
+  clampXY(x, y, sc) {
+    const sw = this.app.screen.width, sh = this.app.screen.height, m = 40, mw = this.W * sc, mh = this.H * sc;
+    return { x: mw + 2 * m < sw ? (sw - mw) / 2 : Math.min(m, Math.max(sw - mw - m, x)), y: mh + 2 * m < sh ? (sh - mh) / 2 : Math.min(m, Math.max(sh - mh - m, y)) };
   }
-  fitAll() { const s = Math.min(this.app.screen.width / this.W, this.app.screen.height / this.H) * 0.95; this.world.scale.set(s); this.world.x = (this.app.screen.width - this.W * s) / 2; this.world.y = (this.app.screen.height - this.H * s) / 2; }
+  clamp() { const w = this.world, t = this.clampXY(w.x, w.y, w.scale.x); w.x = t.x; w.y = t.y; }
+  fitAll() { this.zt = null; const s = Math.min(this.app.screen.width / this.W, this.app.screen.height / this.H) * 0.95; this.world.scale.set(s); this.world.x = (this.app.screen.width - this.W * s) / 2; this.world.y = (this.app.screen.height - this.H * s) / 2; }
 
-  showHover(h) { this.hover.clear(); if (!h) return; const p = hexToPixel(h.col, h.row); this.hover.poly(corners(p.x, p.y)).fill({ color: 0xffffff, alpha: 0.06 }).stroke({ width: 2, color: 0xffffff, alpha: 0.7 }); }
+  showHover(h) {
+    this.hover.clear(); this.ghost.visible = false; if (!h) return;
+    const p = hexToPixel(h.col, h.row); this.hover.poly(corners(p.x, p.y)).fill({ color: 0xffffff, alpha: 0.06 }).stroke({ width: 2, color: 0xffffff, alpha: 0.7 });
+    if (this.reach?.has(h.col + ',' + h.row) && this.posH && this.ghost.texture) { // flight-path preview
+      const path = line(this.posH, h); let prev = hexToPixel(path[0].col, path[0].row);
+      for (let i = 1; i < path.length; i++) { const q = hexToPixel(path[i].col, path[i].row), a = Math.atan2(q.y - prev.y, q.x - prev.x), mx = (q.x + prev.x) / 2, my = (q.y + prev.y) / 2; this.hover.poly([mx + Math.cos(a) * 5, my + Math.sin(a) * 5, mx + Math.cos(a + 2.5) * 5, my + Math.sin(a + 2.5) * 5, mx + Math.cos(a - 2.5) * 5, my + Math.sin(a - 2.5) * 5]).fill({ color: 0x8affb2, alpha: 0.85 }); this.ghost.rotation = a; prev = q; }
+      this.ghost.position.set(p.x, p.y); this.ghost.visible = true;
+    }
+  }
   setReachable(list) {
-    this.overlay.clear(); if (!list?.length) return;
+    this.overlay.clear(); this.reach = new Set((list || []).map((h) => h.col + ',' + h.row)); this.ghost.visible = false; if (!list?.length) return;
     for (const h of list) { const p = hexToPixel(h.col, h.row); this.overlay.poly(corners(p.x, p.y, SIZE - 1.5)); }
     this.overlay.fill({ color: 0x2bd46b, alpha: 0.12 }).stroke({ width: 1, color: 0x5af090, alpha: 0.35 });
   }
@@ -248,22 +323,27 @@ export class Board {
     for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i + 0.12, R = SIZE * 0.98; ring.moveTo(Math.cos(a) * R, Math.sin(a) * R).arc(0, 0, R, a, a + Math.PI / 3 - 0.24); }
     ring.stroke({ width: 1.5, color: col, alpha: 0.7 });
     const shield = new Graphics(); shield.poly(corners(0, 0, SIZE * 1.15)).fill({ color: 0x6fc3ff, alpha: 0.18 }).stroke({ width: 2, color: 0xaee4ff, alpha: 0.9 }); shield.alpha = 0; shield.blendMode = 'add';
-    const body = new Container();
-    const flame = new Graphics(); flame.poly([0, -SIZE * 0.16, -SIZE * 0.9, 0, 0, SIZE * 0.16]).fill({ color: foe ? 0xff6a3a : 0x6fdcff, alpha: 0.85 }).poly([0, -SIZE * 0.07, -SIZE * 0.5, 0, 0, SIZE * 0.07]).fill({ color: 0xffffff, alpha: 0.95 });
-    flame.position.set(-SIZE * 0.62, 0); flame.blendMode = 'add';
-    const hull = new Graphics(); drawHull(hull, def.type, col, foe);
-    body.addChild(flame, hull);
+    const body = new Container(), U = SIZE * 0.82, tier = shipTier(def), art = { type: def.type, color: def.counter.color, foe, tier };
+    const flames = enginesOf(def.type, foe, tier).map(([x, y]) => {
+      const fl = new Graphics(), k = tier === 1 ? 1 : 0.75;
+      fl.poly([0, -SIZE * 0.16 * k, -SIZE * 0.9, 0, 0, SIZE * 0.16 * k]).fill({ color: foe ? 0xff6a3a : 0x6fdcff, alpha: 0.85 }).poly([0, -SIZE * 0.07 * k, -SIZE * 0.5, 0, 0, SIZE * 0.07 * k]).fill({ color: 0xffffff, alpha: 0.95 });
+      fl.position.set(x * U, y * U); fl.blendMode = 'add'; body.addChild(fl); return fl;
+    });
+    const tex = Texture.from(shipCanvas(art, 160)), hull = new Sprite(tex); hull.anchor.set(0.5); hull.width = hull.height = U / 0.44; body.addChild(hull);
+    const lights = lightsOf(def.type, foe).map(([x, y]) => { const l = new Sprite(this.glowTex); l.anchor.set(0.5); l.tint = foe ? 0xff5040 : 0xb0ffd8; l.width = l.height = 9; l.position.set(x * U, y * U); l.blendMode = 'add'; body.addChild(l); return l; });
+    if (!foe) { this.ghost.texture = tex; this.ghost.width = this.ghost.height = U / 0.44; }
     const badge = new Container(), t = new Text({ text: def.counter.glyph, style: { fill: col, fontSize: 10, fontWeight: '900', fontFamily: 'Orbitron, monospace' } });
     t.anchor.set(0.5); const bg = new Graphics().circle(0, 0, 8).fill({ color: 0x000000, alpha: 0.85 }).stroke({ width: 1.2, color: col });
     badge.addChild(bg, t); badge.position.set(SIZE * 0.72, SIZE * 0.72);
     c.addChild(glow, ring, body, shield, badge);
-    Object.assign(c, { glow, ring, body, flame, shield, face: 0, thrust: 0.2 });
+    Object.assign(c, { glow, ring, body, flames, lights, shield, face: 0, thrust: 0.2, col });
     return c;
   }
   syncShips(b) {
     for (const side of ['human', 'ai']) {
       const S = b.ships[side];
       this.shielded[side] = (S.def.items || []).some((i) => i.id === 'shield' || i.id === 'sunscreen');
+      if (side === 'human') this.posH = { ...S.pos };
       if (!this.ships[side]) {
         const tok = (this.ships[side] = this.makeToken(S.def, side)); this.tokens.addChild(tok);
         const o = b.ships[side === 'human' ? 'ai' : 'human'].pos, a = hexToPixel(S.pos.col, S.pos.row), q = hexToPixel(o.col, o.row);
@@ -271,7 +351,7 @@ export class Board {
       }
       const p = hexToPixel(S.pos.col, S.pos.row), off = side === 'ai' && S.pos.col === b.ships.human.pos.col && S.pos.row === b.ships.human.pos.row ? 7 : 0;
       this.ships[side].position.set(p.x + off, p.y + off); this.ships[side].alpha = 1;
-      this.ships[side].visible = !this.dead.has(side);
+      this.ships[side].visible = !this.dead.has(side); this.ships[side].hpFrac = hpLeft(S) / hpMax(S);
     }
     const ids = new Set(b.missiles.map((m) => m.id));
     for (const [id, g] of Object.entries(this.missiles)) if (!ids.has(+id)) { g.destroy({ children: true }); delete this.missiles[id]; }
@@ -283,7 +363,8 @@ export class Board {
         const blink = new Graphics().circle(9, 0, 2.2).fill({ color: col }); blink.blendMode = 'add';
         const halo = new Sprite(this.glowTex); halo.anchor.set(0.5); halo.tint = col; halo.width = halo.height = 30; halo.alpha = 0.5; halo.blendMode = 'add';
         const t = new Text({ text: String(m.id), style: { fill: 0xffffff, fontSize: 9, fontFamily: 'Share Tech Mono, monospace', stroke: { color: 0x000000, width: 3 } } }); t.position.set(7, -16);
-        g.addChild(halo, body, blink, t); Object.assign(g, { body, blink });
+        const warn = new Graphics().circle(0, 0, SIZE).stroke({ width: 2, color: col, alpha: 0.9 }); warn.blendMode = 'add';
+        g.addChild(halo, warn, body, blink, t); Object.assign(g, { body, blink, warn });
         this.tokens.addChild(g); this.missiles[m.id] = g;
       }
       const p = hexToPixel(m.pos.col, m.pos.row); this.missiles[m.id].position.set(p.x, p.y);
@@ -294,7 +375,7 @@ export class Board {
 
   tween(ms, fn) {
     if (settings.fast) ms = Math.min(ms, ms * 0.3);
-    return new Promise((res) => { let t = 0; const tick = (tk) => { t += tk.deltaMS; const k = Math.min(1, t / ms); fn(k); if (k >= 1) { this.app.ticker.remove(tick); res(); } }; this.app.ticker.add(tick); });
+    return new Promise((res) => { let t = 0; const tick = (tk) => { t += Math.min(50, tk.deltaMS) * this.ts; const k = Math.min(1, t / ms); fn(k); if (k >= 1) { this.app.ticker.remove(tick); res(); } }; this.app.ticker.add(tick); });
   }
   async animMove(side, path) {
     const tok = this.ships[side]; if (!tok) return;
@@ -312,11 +393,18 @@ export class Board {
     const a0 = hexToPixel(from.col, from.row), b = hexToPixel(to.col, to.row), col = FORM_COLOR[form] ?? 0xffffff;
     const shooter = this.sideAt(a0.x, a0.y); if (shooter) this.aim(shooter, b.x, b.y);
     const ang = Math.atan2(b.y - a0.y, b.x - a0.x), a = { x: a0.x + Math.cos(ang) * SIZE * 0.7, y: a0.y + Math.sin(ang) * SIZE * 0.7 };
+    await this.ensure(from, to);
+    const beamy = BEAMS.includes(form);
+    if (beamy) { // charge-up: energy gathers at the emitter
+      this.implode(a.x, a.y, form === 'sunburst' || form === 'wltb' ? 26 : 16, col);
+      const ch = new Sprite(this.glowTex); ch.anchor.set(0.5); ch.tint = col; ch.blendMode = 'add'; ch.position.set(a.x, a.y); this.fxAdd.addChild(ch);
+      await this.tween(190, (k) => { ch.width = ch.height = 6 + k * 26; ch.alpha = 0.4 + k * 0.6; }); ch.destroy();
+    }
     sfx.shot(form);
     const ex = hit ? b.x : b.x + (Math.random() - 0.5) * 60, ey = hit ? b.y : b.y + (Math.random() - 0.5) * 60;
     const g = new Graphics(); this.fxAdd.addChild(g);
-    this.flash(a.x, a.y, BEAMS.includes(form) ? 14 : 10, col, 180);
-    if (BEAMS.includes(form)) {
+    this.flash(a.x, a.y, beamy ? 20 : 12, col, 200);
+    if (beamy) {
       // beams: glowing core + soft outer bloom, with crackle for WLTB and a fan for dispersers
       const wide = form === 'sunburst' ? 3 : form === 'flare' ? 2 : form === 'wltb' ? 1.4 : 1;
       const ends = form === 'disperser' ? [-0.12, -0.05, 0, 0.05, 0.12].map((d) => { const L = Math.hypot(ex - a.x, ey - a.y), an = Math.atan2(ey - a.y, ex - a.x) + d; return { x: a.x + Math.cos(an) * L, y: a.y + Math.sin(an) * L }; }) : [{ x: ex, y: ey }];
@@ -327,6 +415,8 @@ export class Board {
           g.moveTo(a.x, a.y).lineTo(tx, ty).stroke({ width: 12 * wide, color: col, alpha: 0.12 * fade });
           g.moveTo(a.x, a.y).lineTo(tx, ty).stroke({ width: 5 * wide, color: col, alpha: 0.35 * fade });
           g.moveTo(a.x, a.y).lineTo(tx, ty).stroke({ width: 1.6 * wide, color: 0xffffff, alpha: 0.95 * fade });
+          for (let i = 0; i < 4; i++) { const t = (k * 2.4 + i / 4) % 1; if (t < grow) g.circle(a.x + (e.x - a.x) * t, a.y + (e.y - a.y) * t, 2.4 * wide).fill({ color: 0xffffff, alpha: 0.9 * fade }); }
+          if (grow >= 1) g.circle(e.x, e.y, (7 + Math.random() * 5) * wide).fill({ color: col, alpha: 0.5 * fade }).circle(e.x, e.y, 3.5 * wide).fill({ color: 0xffffff, alpha: fade });
         }
         if (form === 'wltb') {
           let px = a.x, py = a.y; const tx = a.x + (ex - a.x) * grow, ty = a.y + (ey - a.y) * grow;
@@ -368,42 +458,82 @@ export class Board {
     if (hit) {
       const tgt = this.sideAt(b.x, b.y);
       if (tgt && this.shielded[tgt] && form !== 'wltb') { const s = this.ships[tgt].shield; s.alpha = 1; s.rotation = ang; this.ring(b.x, b.y, SIZE * 1.3, { color: 0x9fdcff, dur: 0.35, w: 3 }); }
-      await this.animBoom(to, false, null, col);
+      this.hitStop(); await this.animBoom(to, false, null, col, ang + Math.PI);
     } else {
       this.emit('glow', ex, ey, 6, { color: [col, 0xffffff], vmin: 10, vmax: 60, lmin: 0.2, lmax: 0.5 });
     }
   }
-  async animBoom(at, big, kill, tint) {
-    const p = hexToPixel(at.col, at.row); sfx.boom(big);
+  async animBoom(at, big, kill, tint, dir, nuke) {
+    const p = hexToPixel(at.col, at.row);
     if (kill) return this.animKill(p, kill);
+    await this.ensure(at); sfx.boom(big);
+    if (nuke) return this.animNuke(p);
     if (big) {
-      this.flash(p.x, p.y, SIZE * 4, 0xfff2c0, 450);
+      this.flash(p.x, p.y, SIZE * 4, 0xfff2c0, 450); this.screenFlash('warm', 350, 0.25);
       this.ring(p.x, p.y, SIZE * 3.2, { color: 0xffd08a, dur: 0.7, w: 8, fill: true });
       this.ring(p.x, p.y, SIZE * 2, { color: 0xff7a3a, dur: 0.5, w: 5 });
+      this.shock(p.x, p.y, SIZE * 5, 0.7, 30);
       this.emit('spark', p.x, p.y, 50, { color: [0xffffff, 0xfff3b0, 0xffb347, 0xff6a2a], vmin: 60, vmax: 340, lmin: 0.4, lmax: 1.1, rmin: 1.5, rmax: 3.5 });
       this.emit('debris', p.x, p.y, 12, { vmin: 40, vmax: 160, lmin: 0.8, lmax: 1.6, rmin: 2, rmax: 4, drag: 0.97 });
       this.emit('smoke', p.x, p.y, 14, { vmin: 10, vmax: 60, lmin: 0.8, lmax: 1.6, rmin: 4, rmax: 9, jit: 8 });
-      this.bump(9);
+      this.bump(9); this.hitStop(0.09);
       await this.tween(650, () => {});
     } else {
       this.flash(p.x, p.y, SIZE * 1.7, tint ?? 0xffd08a, 260);
       this.ring(p.x, p.y, SIZE * 1.3, { color: 0xffc880, dur: 0.35, w: 3 });
-      this.emit('spark', p.x, p.y, 22, { color: [0xffffff, 0xffe08a, 0xffa040, tint ?? 0xff7a3a], vmin: 40, vmax: 220, lmin: 0.25, lmax: 0.7, rmin: 1, rmax: 2.5 });
+      this.emit('spark', p.x, p.y, 10, { color: [0xffffff, 0xffe08a, 0xffa040, tint ?? 0xff7a3a], vmin: 40, vmax: 200, lmin: 0.25, lmax: 0.7, rmin: 1, rmax: 2.5 });
+      // most of the spray kicks back along the line of fire
+      this.emit('streak', p.x, p.y, 14, { color: [0xffffff, 0xffe08a, tint ?? 0xffa040], vmin: 120, vmax: 380, lmin: 0.15, lmax: 0.45, rmin: 1, rmax: 2, dir: dir ?? undefined, spread: dir != null ? 0.9 : undefined });
       this.emit('smoke', p.x, p.y, 4, { vmin: 5, vmax: 25, lmin: 0.5, lmax: 1, rmin: 3, rmax: 5 });
       this.bump(3.5);
       await this.tween(300, () => {});
     }
   }
+  /** Nuclear detonation: whiteout, a fireball that cools from white to red, refraction wave, falling embers. */
+  async animNuke(p) {
+    this.screenFlash('white', 700, 0.85); this.bump(24); this.hitStop(0.12);
+    this.shock(p.x, p.y, SIZE * 16, 1.3, 70);
+    const ball = new Sprite(this.glowTex), core = new Sprite(this.glowTex);
+    for (const s of [ball, core]) { s.anchor.set(0.5); s.blendMode = 'add'; s.position.set(p.x, p.y); this.fxAdd.addChild(s); }
+    this.ring(p.x, p.y, SIZE * 11, { color: 0xfff0c8, dur: 1.1, w: 14, fill: true });
+    this.ring(p.x, p.y, SIZE * 7, { color: 0xff8a3a, dur: 0.9, w: 8 });
+    this.ring(p.x, p.y, SIZE * 15, { color: 0xbfe8ff, dur: 1.6, w: 2, a: 0.6 });
+    this.emit('spark', p.x, p.y, 140, { color: [0xffffff, 0xfff3b0, 0xffb347, 0xff6a2a], vmin: 80, vmax: 620, lmin: 0.5, lmax: 1.4, rmin: 1.5, rmax: 4 });
+    this.emit('streak', p.x, p.y, 40, { color: [0xffffff, 0xffe08a], vmin: 300, vmax: 800, lmin: 0.3, lmax: 0.7, rmin: 1.2, rmax: 2.2 });
+    this.emit('spark', p.x, p.y, 90, { color: [0xffb347, 0xff6a2a, 0xff3a1a], vmin: 15, vmax: 120, lmin: 1.6, lmax: 3.4, rmin: 1, rmax: 2.4, drag: 0.985 }); // embers
+    this.emit('smoke', p.x, p.y, 40, { vmin: 15, vmax: 110, lmin: 1.4, lmax: 2.8, rmin: 6, rmax: 14, jit: 14, drag: 0.975 });
+    this.burns.push({ x: p.x, y: p.y, r: SIZE * 1.6, t: 2.2 });
+    const tint = (k) => (k < 0.3 ? mix(0xffffff, 0xffe27a, k / 0.3) : k < 0.65 ? mix(0xffe27a, 0xff7a2a, (k - 0.3) / 0.35) : mix(0xff7a2a, 0x7a1408, (k - 0.65) / 0.35));
+    await this.tween(1250, (k) => {
+      const e = 1 - Math.pow(1 - k, 3);
+      ball.width = ball.height = SIZE * (3 + 17 * e); ball.tint = tint(k); ball.alpha = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
+      core.width = core.height = SIZE * (2 + 7 * e); core.alpha = Math.max(0, 1 - k * 1.6);
+    });
+    ball.destroy(); core.destroy();
+  }
   async animKill(p, side) {
-    const tok = this.ships[side];
+    const tok = this.ships[side], w = this.world;
+    await this.panTo(p.x, p.y, Math.min(3, Math.max(w.scale.x, 1.5)), 450); // kill-cam
     // a chain of secondary blasts across the hull, then the big one
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const x = p.x + rnd(-SIZE * 0.8, SIZE * 0.8), y = p.y + rnd(-SIZE * 0.8, SIZE * 0.8);
-      this.flash(x, y, SIZE * 1.4, 0xffc070, 220); this.emit('spark', x, y, 14, { color: [0xffffff, 0xffb347, 0xff6a2a], vmin: 40, vmax: 160, lmin: 0.3, lmax: 0.6 }); this.bump(4);
-      if (tok) tok.body.rotation += rnd(-0.4, 0.4);
-      await this.tween(110, () => {});
+      sfx.boom(false); this.flash(x, y, SIZE * 1.4, 0xffc070, 220); this.emit('spark', x, y, 14, { color: [0xffffff, 0xffb347, 0xff6a2a], vmin: 40, vmax: 160, lmin: 0.3, lmax: 0.6 }); this.bump(4);
+      if (tok) { tok.body.rotation += rnd(-0.4, 0.4); tok.face = tok.body.rotation; }
+      await this.tween(120, () => {});
     }
-    if (tok) { tok.visible = false; } this.dead.add(side);
+    sfx.boom(true);
+    if (!settings.fast) this.slow = 0.9; // slow motion for the final blast
+    if (tok) { // the hull breaks into drifting wreckage
+      for (let i = 0; i < 9; i++) {
+        const g = new Graphics(), n = 3 + ((Math.random() * 3) | 0), pts = []; for (let j = 0; j < n; j++) { const a = (j / n) * 6.283 + rnd(-0.4, 0.4), r = rnd(3, 8); pts.push(Math.cos(a) * r, Math.sin(a) * r); }
+        g.poly(pts).fill({ color: mix(0x10161c, tok.col, 0.3) }).stroke({ width: 1, color: tok.col, alpha: 0.7 });
+        const a = rnd(0, 6.283), v = rnd(8, 60); Object.assign(g, { vx: Math.cos(a) * v, vy: Math.sin(a) * v, vr: rnd(-3, 3) }); g.position.set(p.x + rnd(-6, 6), p.y + rnd(-6, 6)); this.wreck.addChild(g);
+      }
+      tok.visible = false;
+    }
+    this.dead.add(side);
+    this.screenFlash('white', 600, 0.7);
+    this.shock(p.x, p.y, SIZE * 11, 1.1, 60);
     this.flash(p.x, p.y, SIZE * 9, 0xffffff, 650);
     this.flash(p.x, p.y, SIZE * 5, 0xffb060, 900);
     this.ring(p.x, p.y, SIZE * 6, { color: 0xffe0b0, dur: 1.0, w: 12, fill: true });
@@ -413,18 +543,35 @@ export class Board {
     this.emit('streak', p.x, p.y, 30, { color: [0xffffff, 0xffe08a], vmin: 250, vmax: 600, lmin: 0.3, lmax: 0.7, rmin: 1.2, rmax: 2 });
     this.emit('debris', p.x, p.y, 30, { vmin: 40, vmax: 260, lmin: 1.2, lmax: 2.4, rmin: 2, rmax: 5, drag: 0.985 });
     this.emit('smoke', p.x, p.y, 30, { vmin: 10, vmax: 90, lmin: 1.2, lmax: 2.2, rmin: 5, rmax: 12, jit: 12 });
+    this.burns.push({ x: p.x, y: p.y, r: SIZE * 0.9, t: 6 });
     this.bump(18);
     await this.tween(1000, () => {});
   }
+  /** Opening shot: both ships drop out of hyperspace, then the camera glides to the player. */
+  async intro(b) {
+    this.fitAll(); for (const s in this.ships) this.ships[s].alpha = 0;
+    await this.tween(350, () => {});
+    sfx.hyper();
+    for (const s of ['human', 'ai']) {
+      const t = this.ships[s];
+      this.flash(t.x, t.y, SIZE * 6, 0xb98cff, 600); this.ring(t.x, t.y, SIZE * 5, { color: 0xc9a8ff, dur: 0.7, w: 5 });
+      this.emit('streak', t.x, t.y, 24, { color: [0xc9a8ff, 0xffffff], vmin: 100, vmax: 380, lmin: 0.2, lmax: 0.5, rmin: 1.2, rmax: 2, dir: t.face + Math.PI, spread: 0.5 });
+      await this.tween(420, (k) => { t.alpha = k; t.body.scale.set(3.2 - 2.2 * k, 0.25 + 0.75 * k); });
+      t.body.scale.set(1);
+    }
+    await this.tween(250, () => {});
+    const p = hexToPixel(b.ships.human.pos.col, b.ships.human.pos.row);
+    await this.panTo(p.x, p.y, 1, 1000);
+  }
   async animHyper(side, from, to) {
-    const tok = this.ships[side]; sfx.hyper();
+    const tok = this.ships[side]; await this.ensure(from); sfx.hyper();
     const streaks = new Graphics(); this.fxAdd.addChild(streaks);
     const lines = [...Array(18)].map(() => ({ a: rnd(0, 6.283), r: rnd(SIZE * 2, SIZE * 5), l: rnd(10, 30) }));
     const vortex = (cx, cy, k, inward) => { streaks.clear(); for (const L of lines) { const r = inward ? L.r * (1 - k) : L.r * k, x = cx + Math.cos(L.a + k * 2) * r, y = cy + Math.sin(L.a + k * 2) * r; streaks.moveTo(x, y).lineTo(x + Math.cos(L.a) * L.l * (inward ? 1 : -1), y + Math.sin(L.a) * L.l * (inward ? 1 : -1)).stroke({ width: 1.5, color: 0xb98cff, alpha: inward ? k : 1 - k }); } };
     const ax = tok.x, ay = tok.y;
     await this.tween(600, (k) => { tok.alpha = 1 - k; tok.scale.set(1 + k * 0.6, 1 - k * 0.7); tok.rotation = k * 3; vortex(ax, ay, k, true); });
     this.flash(ax, ay, SIZE * 3, 0xb98cff, 300);
-    const p = hexToPixel(to.col, to.row); tok.position.set(p.x, p.y);
+    const p = hexToPixel(to.col, to.row); tok.position.set(p.x, p.y); await this.ensure(to);
     this.flash(p.x, p.y, SIZE * 3, 0xb98cff, 400); this.ring(p.x, p.y, SIZE * 2.5, { color: 0xc9a8ff, dur: 0.6, w: 4 });
     await this.tween(600, (k) => { tok.alpha = k; tok.scale.set(1.6 - k * 0.6, 0.3 + k * 0.7); tok.rotation = (1 - k) * -3; vortex(p.x, p.y, k, false); });
     tok.scale.set(1); tok.rotation = 0; streaks.destroy();
@@ -446,20 +593,21 @@ export class Board {
     const p = hexToPixel(at.col, at.row), t = new Text({ text: `−${amount}`, style: { fill: amount >= 20 ? 0xffe36b : 0xff5a5a, fontSize: amount >= 20 ? 26 : 20, fontWeight: '900', fontFamily: 'Orbitron, monospace', stroke: { color: 0x000000, width: 4 }, dropShadow: { color: amount >= 20 ? 0xffb300 : 0xff0000, blur: 8, distance: 0, alpha: 0.8 } } });
     t.anchor.set(0.5); t.position.set(p.x, p.y - SIZE); this.fx.addChild(t);
     const tok = this.ships[side];
+    if (side === 'human') this.screenFlash('hurt', 500, Math.min(0.9, 0.35 + amount / 60));
     this.tween(1100, (k) => { t.y = p.y - SIZE - k * 40; t.alpha = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4; t.scale.set(1 + 0.3 * Math.max(0, 0.25 - k) * 4); if (tok) tok.body.alpha = k < 0.4 ? (Math.floor(k * 20) % 2 ? 0.3 : 1) : 1; }).then(() => { t.destroy(); if (tok) tok.body.alpha = 1; });
     return this.tween(350, () => {});
   }
   async play(ev, b) {
     for (const e of ev) {
       if (e.fx === 'dice') { await this.h.onDice?.(e); continue; }
-      if (e.fx === 'dmg') { await this.animDamage(e.at, e.amount, e.side); continue; }
-      if (e.fx === 'move') await this.animMove(e.side, e.path);
+      if (e.fx === 'dmg') { this.h.onDmg?.(e); await this.animDamage(e.at, e.amount, e.side); continue; }
+      if (e.fx === 'move') { await this.ensure(e.path[0], e.path[e.path.length - 1]); await this.animMove(e.side, e.path); }
       else if (e.fx === 'shot') await this.animShot(e.form, e.from, e.to, e.hit);
-      else if (e.fx === 'boom') await this.animBoom(e.at, e.big, e.kill);
+      else if (e.fx === 'boom') await this.animBoom(e.at, e.big, e.kill, null, null, e.nuke);
       else if (e.fx === 'crit') { const p = hexToPixel(e.at.col, e.at.row); this.emit('spark', p.x, p.y, 30, { color: [0xffc94a, 0xffffff, 0xff9f40], vmin: 60, vmax: 260, lmin: 0.4, lmax: 0.9 }); this.ring(p.x, p.y, SIZE * 1.8, { color: 0xffc94a, dur: 0.5, w: 4 }); await this.animBoom(e.at, false, null, 0xffc94a); }
       else if (e.fx === 'hyper') await this.animHyper(e.side, e.from, e.to);
       else if (e.fx === 'missileNew') { this.syncShips(b); const g = this.missiles[e.id]; if (g && e.from) { const p0 = hexToPixel(e.from.col, e.from.row); g.position.set(p0.x, p0.y); this.flash(p0.x, p0.y, 16, 0xffd08a, 250); this.emit('smoke', p0.x, p0.y, 6, { vmin: 5, vmax: 40, lmin: 0.5, lmax: 1 }); } sfx.thrust(0.5); }
-      else if (e.fx === 'missileMove') await this.animMissile(e.id, e.path);
+      else if (e.fx === 'missileMove') { await this.ensure(e.path[0], e.path[e.path.length - 1]); await this.animMissile(e.id, e.path); }
     }
     this.syncShips(b);
   }

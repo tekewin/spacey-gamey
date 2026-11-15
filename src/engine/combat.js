@@ -184,7 +184,7 @@ export function fire(b, side, uid, opts = {}) {
       const r = rollDamage(R, 20, 6, shieldsVs(T, 'beam'));
       b.stats[side].hits++;
       log(b, side, `${S.def.name} launches a nuclear missile (speed ${sp}) at range ${d} — direct HIT! ${r.text}.`, 'hit');
-      ev.push({ fx: 'shot', form, from: { ...S.pos }, to: { ...T.pos }, hit: true }, { fx: 'boom', at: { ...T.pos }, big: true });
+      ev.push({ fx: 'shot', form, from: { ...S.pos }, to: { ...T.pos }, hit: true }, { fx: 'boom', at: { ...T.pos }, big: true, nuke: true });
       dmgDice(ev, side, 'Nuclear missile — 20d6', r);
       applyDamage(b, other(side), r.total, ev);
       critCheck(b, side, other(side), ev);
@@ -312,7 +312,7 @@ export function startTurn(b, side) {
       b.missiles = b.missiles.filter((x) => x !== m);
       b.stats[side].hits++;
       log(b, side, `Nuclear missile #${m.id} reaches ${T.def.name} and detonates! ${r.text}.`, 'hit');
-      ev.push({ fx: 'missileGone', id: m.id }, { fx: 'boom', at: { ...T.pos }, big: true });
+      ev.push({ fx: 'missileGone', id: m.id }, { fx: 'boom', at: { ...T.pos }, big: true, nuke: true });
       dmgDice(ev, side, `Nuclear missile #${m.id} detonates — 20d6`, r);
       applyDamage(b, other(side), r.total, ev);
       critCheck(b, side, other(side), ev);

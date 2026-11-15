@@ -8,11 +8,12 @@ import { shipValue, shipClass } from '../engine/ship.js';
 import { saveBattle, settings, saveSettings } from './storage.js';
 import { esc, sleep } from './util.js';
 import { startHum, stopHum } from './sound.js';
+import { shipImg } from './shipart.js';
 
 const band = (S) => { const f = hpLeft(S) / hpMax(S); return f >= 0.999 ? ['Undamaged', 'ok'] : f > 0.6 ? ['Light damage', 'ok'] : f > 0.3 ? ['Heavy damage', 'warn'] : ['Critical', 'bad']; };
 const FORM_OF = (c) => c.attack;
 
-export async function runBattle(root, b, { onEnd, onQuit }) {
+export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
   root.innerHTML = `<div class="screen battle">
     <div class="board-wrap"><div id="board"></div>
       <div class="board-ctl"><button data-z="in">+</button><button data-z="out">−</button><button data-z="me">◎ Me</button><button data-z="foe">◎ Enemy</button><button data-z="all">▣ All</button></div>
@@ -27,11 +28,20 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
   await board.init(root.querySelector('#board'), {
     onHover: (h) => { hoverinfo.textContent = h ? `(${h.col},${h.row}) · ${dist(b.ships.human.pos, h)} hexes from you` : ''; },
     onDice: (e) => showDice(e),
+    onDmg: (e) => { if (e.side === 'human') { shownHp = Math.max(0, shownHp - e.amount); paintHp(true); } },
     onClick: (h) => { if (!busy && b.active === 'human' && canMoveTo(b, 'human', h)) doHuman({ type: 'move', to: h }); },
   });
   board.syncShips(b);
+  const fresh = b.turn === 1 && b.active === 'human' && b.log.length <= 1;
   board.centerOn(b.ships.human.pos, 1);
-  window.spaceyGamey = { battle: b, board, render: () => render(), canMoveTo: (h) => canMoveTo(b, 'human', h) }; // debugging hook
+  let shownHp = hpLeft(b.ships.human); // what the HP bar shows; it drops when the hit lands on screen, not before
+  const play = async (ev) => { await board.play(ev, b); shownHp = hpLeft(b.ships.human); };
+  function paintHp(hit) {
+    const el = side.querySelector('.hp'); if (!el) return; const pc = Math.max(0, shownHp / hpMax(b.ships.human)) * 100;
+    el.querySelector('.fill').style.width = el.querySelector('.ghost').style.width = pc + '%'; el.querySelector('span').textContent = `${Math.max(0, shownHp)} / ${hpMax(b.ships.human)} HP`;
+    el.classList.toggle('low', pc <= 30); if (hit) { el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
+  }
+  window.spaceyGamey = { battle: b, board, render: () => render(), canMoveTo: (h) => canMoveTo(b, 'human', h), checkEnd: () => checkEnd() }; // debugging hook
 
   const H = () => b.ships.human, A = () => b.ships.ai;
   const showBanner = async (txt, ms = 900) => { banner.textContent = txt; banner.classList.add('on'); await sleep(settings.fast ? ms / 3 : ms); banner.classList.remove('on'); };
@@ -43,11 +53,11 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
     const T = settings.fast ? 0.35 : 1, shown = e.dice.slice(0, 20), more = e.dice.length - shown.length;
     tray.className = `dicetray on ${e.side === 'ai' ? 'foe' : 'me'}`;
     tray.innerHTML = `<div class="dt-label">${e.side === 'ai' ? 'ENEMY · ' : ''}${esc(e.label)}</div>
-      <div class="dt-dice">${shown.map((d) => `<div class="die ${dieShape(d.s)}"><span>?</span><small>d${d.s}</small></div>`).join('')}${more > 0 ? `<div class="more">+${more} more</div>` : ''}</div>
+      <div class="dt-dice">${shown.map((d) => `<div class="die rolling ${dieShape(d.s)}" style="animation-delay:-${(Math.random() * 0.3).toFixed(2)}s"><span>?</span><small>d${d.s}</small></div>`).join('')}${more > 0 ? `<div class="more">+${more} more</div>` : ''}</div>
       <div class="dt-verdict"></div>`;
     const spans = [...tray.querySelectorAll('.die span')];
     for (let i = 0; i < 7; i++) { spans.forEach((sp, j) => (sp.textContent = 1 + Math.floor(Math.random() * shown[j].s))); await sleep(45 * T); }
-    spans.forEach((sp, j) => { sp.textContent = shown[j].v; sp.parentElement.classList.add('set'); if (shown[j].v === shown[j].s) sp.parentElement.classList.add('max'); });
+    spans.forEach((sp, j) => { sp.textContent = shown[j].v; sp.parentElement.classList.remove('rolling'); sp.parentElement.classList.add('set'); if (shown[j].v === shown[j].s) sp.parentElement.classList.add('max'); });
     const v = tray.querySelector('.dt-verdict'); v.textContent = e.verdict || ''; v.className = 'dt-verdict ' + (e.good === true ? 'good' : e.good === false ? 'bad' : '');
     await sleep((e.dice.length > 6 ? 1100 : 850) * T);
     tray.classList.remove('on');
@@ -84,14 +94,14 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
   function render() {
     const S = H(), T = A(), d = dist(S.pos, T.pos), yours = b.active === 'human' && !b.over;
     if (target !== 'ship' && !b.missiles.some((m) => m.id === target)) target = 'ship';
-    const [bt, bc] = band(T), hpPct = Math.max(0, hpLeft(S) / hpMax(S)) * 100;
+    const [bt, bc] = band(T), hpPct = Math.max(0, shownHp / hpMax(S)) * 100;
     const enemyMissiles = b.missiles.filter((m) => m.owner === 'ai'), myMissiles = b.missiles.filter((m) => m.owner === 'human');
     const lost = Object.keys(S.destroyed).length;
     side.innerHTML = `
       <div class="turn ${yours ? 'you' : 'them'}">Turn ${b.turn} · ${yours ? 'YOUR MOVE' : b.over ? 'BATTLE OVER' : 'ENEMY MOVING…'}</div>
       <div class="panel shipcard">
-        <div class="sc-head"><span class="glyph" style="color:${S.def.counter.color};border-color:${S.def.counter.color}">${esc(S.def.counter.glyph)}</span><b>${esc(S.def.name)}</b></div>
-        <div class="hp"><div style="width:${hpPct}%"></div><span>${Math.max(0, hpLeft(S))} / ${hpMax(S)} HP</span></div>
+        <div class="sc-head">${shipImg(S.def, { px: 44 })}<span class="glyph" style="color:${S.def.counter.color};border-color:${S.def.counter.color}">${esc(S.def.counter.glyph)}</span><b>${esc(S.def.name)}</b></div>
+        <div class="hp ${hpPct <= 30 ? 'low' : ''}"><i class="ghost" style="width:${hpPct}%"></i><div class="fill" style="width:${hpPct}%"></div><span>${Math.max(0, shownHp)} / ${hpMax(S)} HP</span></div>
         <div class="row"><span>Movement left</span><b>${S.moveLeft} / ${allowance(S)}</b></div>
         ${lost ? `<div class="row bad"><span>Crit-destroyed</span><b>${lost} item${lost > 1 ? 's' : ''}</b></div>` : ''}
         <div class="btnrow">
@@ -101,7 +111,7 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
         </div>
       </div>
       <div class="panel enemycard">
-        <div class="sc-head"><span class="glyph" style="color:${T.def.counter.color};border-color:${T.def.counter.color}">${esc(T.def.counter.glyph)}</span><b>${esc(T.def.name)}</b></div>
+        <div class="sc-head">${shipImg(T.def, { px: 44, foe: true, cls: 'flip' })}<span class="glyph" style="color:${T.def.counter.color};border-color:${T.def.counter.color}">${esc(T.def.counter.glyph)}</span><b>${esc(T.def.name)}</b></div>
         <div class="row"><span>${T.def.type === 'solar' ? 'Solar' : 'Conventional'} · Class ${shipClass(shipValue(T.def))}${b.hard ? ' · <b class="bad">HARD</b>' : ''}</span><b class="${bc}">${bt}</b></div>
         <div class="row"><span>Range</span><b>${d} hexes</b></div>
         <div class="muted small">Loadout unknown — revealed as it fires. Odds and damage shown are before enemy shields.</div>
@@ -137,7 +147,7 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
   async function exec(sideKey, a) {
     const ev = act(b, sideKey, a);
     render();
-    await board.play(ev, b);
+    await play(ev);
     saveBattle(b);
     render();
     return ev;
@@ -145,30 +155,34 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
   async function doHuman(a) {
     if (busy || b.active !== 'human' || b.over) return;
     busy = true; render();
+    const cam = board.camSave();
     await exec('human', a);
+    if (a.type === 'fire' && !b.over) await board.camRestore(cam);
     busy = false; render();
     await checkEnd();
   }
   async function endHumanTurn() {
     if (busy || b.active !== 'human' || b.over) return;
     busy = true;
-    let ev = endTurn(b); render(); await board.play(ev, b); saveBattle(b);
+    let ev = endTurn(b); render(); await play(ev); saveBattle(b);
     if (await checkEnd()) return;
     await aiTurn();
   }
   async function aiTurn() {
     busy = true; render();
-    await showBanner('ENEMY TURN', 700);
+    const cam = board.camSave();
+    board.ping('ai'); await showBanner('ENEMY TURN', 700);
     for (let g = 0; g < 40 && !b.over; g++) {
       const a = aiNextAction(b, 'ai'); if (!a) break;
       await sleep(settings.fast ? 80 : 350);
       await exec('ai', a);
     }
     if (await checkEnd()) return;
-    const ev2 = endTurn(b); render(); await board.play(ev2, b); saveBattle(b);
+    const ev2 = endTurn(b); render(); await play(ev2); saveBattle(b);
     if (await checkEnd()) return;
+    await board.camRestore(cam); await board.ensure(H().pos);
     busy = false; render();
-    showBanner('YOUR TURN', 600);
+    board.ping('human'); showBanner('YOUR TURN', 600);
   }
 
   side.onclick = (e) => {
@@ -191,7 +205,7 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
   root.querySelector('.board-ctl').onclick = (e) => {
     const z = e.target.dataset.z; if (!z) return;
     if (z === 'in') board.zoomBy(1.25); else if (z === 'out') board.zoomBy(0.8);
-    else if (z === 'me') board.centerOn(H().pos); else if (z === 'foe') board.centerOn(A().pos); else board.fitAll();
+    else if (z === 'me') board.glideTo(H().pos); else if (z === 'foe') board.glideTo(A().pos); else board.fitAll();
   };
   const key = (e) => {
     if (!document.body.contains(side)) { window.removeEventListener('keydown', key); return; }
@@ -202,8 +216,10 @@ export async function runBattle(root, b, { onEnd, onQuit }) {
   };
   window.addEventListener('keydown', key);
 
+  if (fresh) { busy = true; render(); board.fitAll(); onReady?.(); await board.intro(b); busy = false; } else onReady?.();
   render();
   startHum();
+  board.ping('human');
   await showBanner(b.turn === 1 && b.active === 'human' ? 'BATTLE STATIONS' : 'BATTLE RESUMED', 900);
   if (b.active === 'ai' && !b.over) aiTurn(); // resumed mid enemy turn
   return { destroy: () => { stopHum(); board.destroy(); } };

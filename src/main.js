@@ -10,7 +10,8 @@ import { runBattle } from './ui/battle.js';
 import { listShips, saveShip, deleteShip, exportShip, importShipFile, saveBattle, loadBattle, clearBattle, settings, saveSettings, storageOk } from './ui/storage.js';
 import { esc, fmt, sleep } from './ui/util.js';
 import { sfx } from './ui/sound.js';
-import { backdrop } from './ui/backdrop.js';
+import { backdrop, warp, warpDone } from './ui/backdrop.js';
+import { shipImg } from './ui/shipart.js';
 
 const root = document.getElementById('app');
 let current = null; // { destroy }
@@ -84,6 +85,7 @@ function hangar(highlight) {
     <header class="bar"><button data-back>◂ Back</button><h2>Hangar</h2><label class="file"><input type="file" accept=".json,application/json" data-import hidden>Import ship file…</label></header>
     <div class="drop" id="drop">Drop a <code>.ship.json</code> file here to import</div>
     <div class="cards">${ships.map((s) => { const v = shipValue(s); return `<div class="panel scard ${s.id === highlight ? 'hl' : ''}">
+        <div class="sc-art">${shipImg(s, { px: 84 })}</div>
         <div class="sc-head"><span class="glyph" style="color:${s.counter.color};border-color:${s.counter.color}">${esc(s.counter.glyph)}</span><b>${esc(s.name)}</b></div>
         <div class="row"><span>${s.type === 'solar' ? 'Solar' : 'Conventional'} · Class ${shipClass(v)}</span><b>${fmt(v)} cr</b></div>
         <div class="row"><span>HP ${hullPoints(s)} · Move ${baseMovement(s)}</span><span>Wins ${s.record.wins} · Bank ${fmt(s.bank)}</span></div>
@@ -119,24 +121,26 @@ function briefing(ship) {
   root.innerHTML = `<div class="screen briefing"><div class="panel brief">
     <h2>Contact Report</h2>
     <p>Long-range sensors detect a hostile vessel at the far corner of the sector.</p>
-    <div class="vs"><div><span class="glyph big" style="color:${ship.counter.color};border-color:${ship.counter.color}">${esc(ship.counter.glyph)}</span><b>${esc(ship.name)}</b><span class="muted">Class ${cls} · ${fmt(v)} cr · ${hullPoints(ship)} HP</span></div>
+    <div class="vs"><div><div class="vs-art">${shipImg(ship, { px: 120 })}</div><b>${esc(ship.name)}</b><span class="muted">Class ${cls} · ${fmt(v)} cr · ${hullPoints(ship)} HP</span></div>
       <div class="vsx">VS</div>
-      <div><span class="glyph big" style="color:${foe.counter.color};border-color:${foe.counter.color}">X</span><b>${esc(foe.name)}</b><span class="muted">${foe.type === 'solar' ? 'Solar' : 'Conventional'} · Class ${cls} · loadout unknown</span></div></div>
+      <div><div class="vs-art radar">${shipImg(foe, { px: 120, foe: true, cls: 'flip' })}</div><b>${esc(foe.name)}</b><span class="muted">${foe.type === 'solar' ? 'Solar' : 'Conventional'} · Class ${cls} · loadout unknown</span></div></div>
     <div class="diff"><button data-diff="normal" class="${hard ? '' : 'on'}">Normal</button><button data-diff="hard" class="${hard ? 'on hard' : ''}">Hard</button></div>
     <p class="small muted">${hard ? `<b class="bad">HARD:</b> the enemy is built with up to ${fmt(budget)} credits — the top of class ${cls}. Victory pays (1d4 + 2) × 1,000.` : `The enemy is built with ${fmt(budget)} credits — the bottom of class ${cls}. Victory pays 1d4 × 1,000.`} Ships start 50 hexes apart; you start top-left and move first.</p>
     <div class="btnrow"><button data-back>◂ Back</button><button class="primary" data-go>Engage ▸</button></div></div></div>`;
-  root.onclick = (e) => {
-    if (e.target.closest('[data-back]')) title();
+  let going = false;
+  root.onclick = async (e) => {
+    if (going) return;
+    if (e.target.closest('[data-back]')) return title();
     const df = e.target.closest('[data-diff]');
     if (df) { const h = df.dataset.diff === 'hard'; if (h !== settings.hard) { settings.hard = h; saveSettings(); briefing(ship); } return; }
-    if (e.target.closest('[data-go]')) { const b = createBattle(ship, foe, randomSeed()); b.hard = hard; saveBattle(b); battle(b); }
+    if (e.target.closest('[data-go]')) { going = true; const b = createBattle(ship, foe, randomSeed()); b.hard = hard; saveBattle(b); sfx.hyper(); await warp(); battle(b); }
   };
 }
 
 /* ---------- Battle ---------- */
 async function battle(b) {
   clear(); backdrop('off');
-  current = await runBattle(root, b, { onEnd: (bb) => { clearBattle(); current?.destroy?.(); current = null; bb.winner === 'human' ? victory(bb) : defeat(bb); }, onQuit: () => { current = null; title(); } });
+  current = await runBattle(root, b, { onReady: warpDone, onEnd: (bb) => { clearBattle(); current?.destroy?.(); current = null; bb.winner === 'human' ? victory(bb) : defeat(bb); }, onQuit: () => { current = null; title(); } });
 }
 const summary = (b) => { const h = b.stats.human, a = b.stats.ai; return `<table class="sum"><tr><th></th><th>You</th><th>Enemy</th></tr>
   <tr><td>Shots</td><td>${h.shots}</td><td>${a.shots}</td></tr><tr><td>Hits</td><td>${h.hits}</td><td>${a.hits}</td></tr>
@@ -144,7 +148,7 @@ const summary = (b) => { const h = b.stats.human, a = b.stats.ai; return `<table
   <p class="muted small">${b.turn} turn${b.turn === 1 ? "" : "s"}.</p>`; };
 
 function victory(b) {
-  clear(); backdrop('dim');
+  clear(); backdrop('victory');
   const ship = survivorShip(b);
   const foe = b.ships.ai.def;
   root.innerHTML = `<div class="screen result win"><div class="panel brief">
@@ -167,7 +171,7 @@ function victory(b) {
   };
 }
 function defeat(b) {
-  clear(); backdrop('dim');
+  clear(); backdrop('defeat');
   root.innerHTML = `<div class="screen result lose"><div class="panel brief">
     <h2>SHIP DESTROYED</h2><p>${esc(b.ships.human.def.name)} was lost to ${esc(b.ships.ai.def.name)}.</p>
     <p class="small muted">The enemy was a ${b.ships.ai.def.type} ship. Your saved copy in the hangar is unchanged and can fly again next game.</p>

@@ -3,6 +3,7 @@ import { newShip, makeItem, itemCost, shipValue, shipClass, hullPoints, baseMove
 import { PRESETS } from '../engine/presets.js';
 import { MAX_RANGE } from '../engine/tohit.js';
 import { esc, fmt } from './util.js';
+import { shipImg } from './shipart.js';
 import { sfx } from './sound.js';
 
 const GROUPS = [
@@ -72,6 +73,7 @@ export function openBuilder(root, { mode, ship, onDone, onBack, title }) {
         <div class="credits ${L < 0 ? 'bad' : ''}">Credits left <b>${fmt(L)}</b></div></header>
       <div class="builder-grid">
         <section class="panel identity">
+          <div class="shipprev" title="Your hull grows as the ship's class rises">${shipImg(draft, { px: 92 })}</div>
           <label>Name <input data-name maxlength="40" value="${esc(draft.name)}" placeholder="e.g. Sunfire"></label>
           <label>Counter <input data-glyph maxlength="2" value="${esc(draft.counter.glyph)}" class="glyph"></label>
           <label>Color <input type="color" data-color value="${draft.counter.color}"></label>
@@ -119,7 +121,7 @@ export function openBuilder(root, { mode, ship, onDone, onBack, title }) {
     const t = e.target, d = t.dataset;
     if ('name' in d) { draft.name = t.value; refreshButtons(); return; }
     if ('glyph' in d) { draft.counter.glyph = t.value.toUpperCase() || 'X'; return; }
-    if ('color' in d) { draft.counter.color = t.value; return; }
+    if ('color' in d) { draft.counter.color = t.value; const pv = root.querySelector('.shipprev'); if (pv) pv.innerHTML = shipImg(draft, { px: 92 }); return; }
   };
   root.onchange = (e) => {
     const t = e.target, d = t.dataset;
