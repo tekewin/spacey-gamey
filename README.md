@@ -15,7 +15,7 @@ Ships you save go in the browser's storage on your device. Use **Export** in the
 
 **Battle:** your ship (C) and the enemy (X) on the 50×50 hex grid. The green hexes show where you can move this turn. Each Fire button shows the hit chance and average damage at the current range.
 
-![Battle on the hex grid](docs/screenshots/battle.png)
+![Battle on the hex grid](docs/screenshots/wltb_full_board.png)
 
 **Rules reference:** the To Hit chart, the weapons and damage table, and the turn, movement and critical-hit rules. See also [`rule-changes.txt`](rule-changes.txt) for every change from the original 1984 rules.
 
