@@ -41,7 +41,7 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
     el.querySelector('.fill').style.width = el.querySelector('.ghost').style.width = pc + '%'; el.querySelector('span').textContent = `${Math.max(0, shownHp)} / ${hpMax(b.ships.human)} HP`;
     el.classList.toggle('low', pc <= 30); if (hit) { el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
   }
-  window.spaceyGamey = { battle: b, board, render: () => render(), canMoveTo: (h) => canMoveTo(b, 'human', h), checkEnd: () => checkEnd() }; // debugging hook
+  if (import.meta.env.DEV) window.spaceyGamey = { battle: b, board, render: () => render(), canMoveTo: (h) => canMoveTo(b, 'human', h), checkEnd: () => checkEnd() }; // dev debugging hook
 
   const H = () => b.ships.human, A = () => b.ships.ai;
   const showBanner = async (txt, ms = 900) => { banner.textContent = txt; banner.classList.add('on'); await sleep(settings.fast ? ms / 3 : ms); banner.classList.remove('on'); };
@@ -65,7 +65,7 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
   }
 
   function weaponCard(it) {
-    const S = H(), T = A(), c = CATALOG[it.id], st = weaponStatus(S, it);
+    const S = H(), T = A(), c = CATALOG[it.id], st = weaponStatus(S, it), euid = esc(it.uid);
     const tpos = target === 'ship' ? T.pos : (b.missiles.find((m) => m.id === target) || {}).pos || T.pos;
     const d = dist(S.pos, tpos), canAct = !busy && b.active === 'human' && !b.over;
     let info = '', buttons = '';
@@ -74,8 +74,8 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
       const ni = fastestNuke(S), sp = ni >= 0 ? NUKE_SPEED[S.ammo.nuke[ni].thrusters] : 0, pv = chartValue('plasma', d);
       info = `Nukes ${S.ammo.nuke.length} (fastest ${sp}/turn) · Plasmas ${S.ammo.plasma}`;
       const nukeOk = canAct && st.ok && ni >= 0 && target === 'ship', plOk = canAct && st.ok && S.ammo.plasma > 0 && pv != null;
-      buttons = `<button data-fire="${it.uid}" data-mode="nuke" ${nukeOk ? '' : 'disabled'}>${ni >= 0 && d <= sp ? 'Nuke: direct hit' : 'Launch nuke'}</button>
-        <button data-fire="${it.uid}" data-mode="plasma" ${plOk ? '' : 'disabled'}>Plasma${pv != null ? ` ${pct(pv)}% · 30 dmg` : ' (range 10)'}</button>`;
+      buttons = `<button data-fire="${euid}" data-mode="nuke" ${nukeOk ? '' : 'disabled'}>${ni >= 0 && d <= sp ? 'Nuke: direct hit' : 'Launch nuke'}</button>
+        <button data-fire="${euid}" data-mode="plasma" ${plOk ? '' : 'disabled'}>Plasma${pv != null ? ` ${pct(pv)}% · 30 dmg` : ' (range 10)'}</button>`;
       if (ni >= 0 && target === 'ship') info += d <= sp ? ' · nuke: 100% · avg 70 dmg' : ` · nuke flies ${sp}/turn`;
     } else {
       const form = FORM_OF(c), v = chartValue(form, d);
@@ -84,10 +84,11 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
       else info = v == null ? `out of range (max ${MAX_RANGE[form]})${ammo}` : `need ${v}+ on d20${ammo}`;
       const avg = c.costPerDie ? avgDice(it.dice, c.die) : c.dmg ? avgDice(c.dmg[0], c.dmg[1]) : v != null ? Math.min(c.shots, S.ammo.rocket) * v : 0;
       const odds = v == null ? '' : form === 'rocket' ? ` <span class="odds">100% · ${avg} dmg</span>` : ` <span class="odds">${pct(v)}% · avg ${Math.round(avg)}</span>`;
-      buttons = `<button data-fire="${it.uid}" ${canAct && st.ok && v != null ? '' : 'disabled'}>Fire${odds}</button>`;
+      buttons = `<button data-fire="${euid}" ${canAct && st.ok && v != null ? '' : 'disabled'}>Fire${odds}</button>`;
     }
     const dmg = c.costPerDie ? `${it.dice}d${c.die}` : c.attack === 'photon' ? '3d6' : c.attack === 'cannon' ? '2d6' : c.attack === 'disperser' ? '4d6' : c.attack === 'wltb' ? '6d6' : c.attack === 'rocket' ? `${c.shots}/turn` : '';
-    return `<div class="wcard ${st.ok ? '' : 'dim'}" data-hover="${it.uid}"><div class="wtop"><b>${esc(itemLabel(it))}</b> <span class="muted">${dmg}</span> ${status}</div>
+    const wcls = c.attack === 'wltb' ? 'wt-wltb' : (c.attack === 'flare' || c.attack === 'sunburst') ? 'wt-sol' : c.attack.startsWith('beam') ? 'wt-beam' : c.attack === 'launcher' ? 'wt-nuke' : '';
+    return `<div class="wcard ${wcls} ${st.ok ? '' : 'dim'}" data-hover="${euid}"><div class="wtop"><b>${esc(itemLabel(it))}</b> <span class="muted">${dmg}</span> ${status}</div>
       <div class="winfo">${info}</div><div class="wbtn">${buttons}</div></div>`;
   }
 
@@ -97,10 +98,11 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
     const [bt, bc] = band(T), hpPct = Math.max(0, shownHp / hpMax(S)) * 100;
     const enemyMissiles = b.missiles.filter((m) => m.owner === 'ai'), myMissiles = b.missiles.filter((m) => m.owner === 'human');
     const lost = Object.keys(S.destroyed).length;
+    const sCol = esc(S.def.counter.color), tCol = esc(T.def.counter.color);
     side.innerHTML = `
       <div class="turn ${yours ? 'you' : 'them'}">Turn ${b.turn} · ${yours ? 'YOUR MOVE' : b.over ? 'BATTLE OVER' : 'ENEMY MOVING…'}</div>
       <div class="panel shipcard">
-        <div class="sc-head">${shipImg(S.def, { px: 44 })}<span class="glyph" style="color:${S.def.counter.color};border-color:${S.def.counter.color}">${esc(S.def.counter.glyph)}</span><b>${esc(S.def.name)}</b></div>
+        <div class="sc-head">${shipImg(S.def, { px: 44 })}<span class="glyph" style="color:${sCol};border-color:${sCol}">${esc(S.def.counter.glyph)}</span><b>${esc(S.def.name)}</b></div>
         <div class="hp ${hpPct <= 30 ? 'low' : ''}"><i class="ghost" style="width:${hpPct}%"></i><div class="fill" style="width:${hpPct}%"></div><span>${Math.max(0, shownHp)} / ${hpMax(S)} HP</span></div>
         <div class="row"><span>Movement left</span><b>${S.moveLeft} / ${allowance(S)}</b></div>
         ${lost ? `<div class="row bad"><span>Crit-destroyed</span><b>${lost} item${lost > 1 ? 's' : ''}</b></div>` : ''}
@@ -111,17 +113,17 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
         </div>
       </div>
       <div class="panel enemycard">
-        <div class="sc-head">${shipImg(T.def, { px: 44, foe: true, cls: 'flip' })}<span class="glyph" style="color:${T.def.counter.color};border-color:${T.def.counter.color}">${esc(T.def.counter.glyph)}</span><b>${esc(T.def.name)}</b></div>
+        <div class="sc-head">${shipImg(T.def, { px: 44, foe: true, cls: 'flip' })}<span class="glyph" style="color:${tCol};border-color:${tCol}">${esc(T.def.counter.glyph)}</span><b>${esc(T.def.name)}</b></div>
         <div class="row"><span>${T.def.type === 'solar' ? 'Solar' : 'Conventional'} · Class ${shipClass(shipValue(T.def))}${b.hard ? ' · <b class="bad">HARD</b>' : ''}</span><b class="${bc}">${bt}</b></div>
         <div class="row"><span>Range</span><b>${d} hexes</b></div>
         <div class="muted small">Loadout unknown — revealed as it fires. Odds and damage shown are before enemy shields.</div>
       </div>
       ${enemyMissiles.length ? `<div class="panel"><b>Target</b><label class="tgt ${target === 'ship' ? 'on' : ''}"><input type="radio" name="tgt" value="ship" ${target === 'ship' ? 'checked' : ''}> <span>Enemy ship</span>${target === 'ship' ? '<span class="sel">SELECTED</span>' : ''}</label>
-        ${enemyMissiles.map((m) => `<label class="tgt bad ${target === m.id ? 'on' : ''}"><input type="radio" name="tgt" value="${m.id}" ${target === m.id ? 'checked' : ''}> <span>Incoming nuke #${m.id} — ${dist(S.pos, m.pos)} hexes, speed ${m.speed}, ${missileHpLeft(m)}/10 to kill</span>${target === m.id ? '<span class="sel">SELECTED</span>' : ''}</label>`).join('')}</div>` : ''}
-      ${myMissiles.length ? `<div class="muted small">Your missiles in flight: ${myMissiles.map((m) => `#${m.id} (${dist(m.pos, T.pos)} from target)`).join(', ')}</div>` : ''}
+        ${enemyMissiles.map((m) => `<label class="tgt bad ${target === m.id ? 'on' : ''}"><input type="radio" name="tgt" value="${esc(m.id)}" ${target === m.id ? 'checked' : ''}> <span>Incoming nuke #${esc(m.id)} — ${dist(S.pos, m.pos)} hexes, speed ${m.speed}, ${missileHpLeft(m)}/10 to kill</span>${target === m.id ? '<span class="sel">SELECTED</span>' : ''}</label>`).join('')}</div>` : ''}
+      ${myMissiles.length ? `<div class="muted small">Your missiles in flight: ${myMissiles.map((m) => `#${esc(m.id)} (${dist(m.pos, T.pos)} from target)`).join(', ')}</div>` : ''}
       <div class="weapons">${weapons(S).map(weaponCard).join('') || '<div class="muted">No weapons.</div>'}</div>
       <div class="panel logp"><div class="loghead"><b>Combat log</b><label class="small"><input type="checkbox" data-snd ${settings.sound ? 'checked' : ''}> sound</label><label class="small"><input type="checkbox" data-fast ${settings.fast ? 'checked' : ''}> fast</label><button class="tiny" data-quit>Quit</button></div>
-        <div class="log" id="log">${b.log.slice(-120).map((l) => `<div class="l k-${l.kind} ${l.side}">${esc(l.text)}</div>`).join('')}</div></div>`;
+        <div class="log" id="log">${b.log.slice(-120).map((l) => `<div class="l k-${esc(l.kind)} ${esc(l.side)}">${esc(l.text)}</div>`).join('')}</div></div>`;
     const lg = side.querySelector('#log'); lg.scrollTop = lg.scrollHeight;
     board.setReachable(yours && !busy && S.moveLeft > 0 ? hexesWithin(S.pos, S.moveLeft).filter((h) => canMoveTo(b, 'human', h)) : []);
     updateRange();
@@ -222,5 +224,5 @@ export async function runBattle(root, b, { onEnd, onQuit, onReady }) {
   board.ping('human');
   await showBanner(b.turn === 1 && b.active === 'human' ? 'BATTLE STATIONS' : 'BATTLE RESUMED', 900);
   if (b.active === 'ai' && !b.over) aiTurn(); // resumed mid enemy turn
-  return { destroy: () => { stopHum(); board.destroy(); } };
+  return { destroy: () => { window.removeEventListener('keydown', key); if (import.meta.env.DEV) delete window.spaceyGamey; stopHum(); board.destroy(); } };
 }

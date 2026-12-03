@@ -24,6 +24,22 @@ describe('ship value and class', () => {
     }
   });
   it('round-trips through sanitize', () => { const s = PRESETS[0].make(); s.name = 'X'; expect(shipValue(sanitizeShip(JSON.parse(JSON.stringify(s))))).toBe(12000); });
+  it('sanitizes untrusted ship IDs, item UIDs, prototype keys, and bounds', () => {
+    const base = PRESETS[0].make();
+    const crafted = JSON.parse(JSON.stringify(base));
+    crafted.id = '"><img src=x onerror=alert(1)>';
+    crafted.items[0].uid = '" onclick="alert(1)';
+    crafted.counter.color = 'red;background:url(javascript:alert(1))';
+    crafted.savedAt = { bad: true };
+    const clean = sanitizeShip(crafted);
+    expect(/^[A-Za-z0-9_-]{1,64}$/.test(clean.id)).toBe(true);
+    expect(/^[A-Za-z0-9_-]{1,64}$/.test(clean.items[0].uid)).toBe(true);
+    expect(/^#[0-9a-f]{6}$/i.test(clean.counter.color)).toBe(true);
+    expect(clean.savedAt).toBeNull();
+    const protoCrafted = JSON.parse(JSON.stringify(base));
+    protoCrafted.items.push({ uid: 'p', id: 'toString' });
+    expect(() => sanitizeShip(protoCrafted)).toThrow(/Unknown item/);
+  });
 });
 
 describe('victory restock', () => {

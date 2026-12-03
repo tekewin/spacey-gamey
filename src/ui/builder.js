@@ -54,10 +54,9 @@ export function openBuilder(root, { mode, ship, onDone, onBack, title }) {
       <div class="cat-ctl">${[1, 10, 20].map((n) => `<button data-hull="${n}" ${50 * n > L ? 'disabled' : ''}>+${n}</button>`).join('')}</div></div>`;
 
     const items = draft.items.map((it) => {
-      const c = CATALOG[it.id], locked = baseUids.has(it.uid) || it.id === 'spc';
-      const chTxt = c.charged ? (it.charger ? ` <span class="tag">+ ${chargerName(c)}</span>` : (baseCharged.has(it.uid) ? '' : ` <button class="tiny" data-addch="${it.uid}" ${CHARGER_COST > L ? 'disabled' : ''}>+ ${c.side === 'solar' ? 'generator' : 'recharger'} 1,000</button>`)) : '';
-      const rmCh = c.charged && it.charger && !baseCharged.has(it.uid) && !locked ? '' : '';
-      return `<li><span>${esc(itemLabel(it))}${chTxt}${rmCh}</span><span class="cost">${fmt(itemCost(it))}</span>${locked ? '<span class="lock" title="Already installed">■</span>' : `<button class="tiny x" data-rm="${it.uid}">✕</button>`}</li>`;
+      const c = CATALOG[it.id], locked = baseUids.has(it.uid) || it.id === 'spc', euid = esc(it.uid);
+      const chTxt = c.charged ? (it.charger ? ` <span class="tag">+ ${chargerName(c)}</span>` : (baseCharged.has(it.uid) ? '' : ` <button class="tiny" data-addch="${euid}" ${CHARGER_COST > L ? 'disabled' : ''}>+ ${c.side === 'solar' ? 'generator' : 'recharger'} 1,000</button>`)) : '';
+      return `<li><span>${esc(itemLabel(it))}${chTxt}</span><span class="cost">${fmt(itemCost(it))}</span>${locked ? '<span class="lock" title="Already installed">■</span>' : `<button class="tiny x" data-rm="${euid}">✕</button>`}</li>`;
     }).join('') || '<li class="muted">Nothing installed yet.</li>';
     const ammoLi = ['photon', 'shell', 'rocket', 'plasma'].filter((k) => draft.ammo[k]).map((k) => {
       const can = draft.ammo[k] > (baseline ? baseline.ammo[k] : 0);
@@ -76,7 +75,7 @@ export function openBuilder(root, { mode, ship, onDone, onBack, title }) {
           <div class="shipprev" title="Your hull grows as the ship's class rises">${shipImg(draft, { px: 92 })}</div>
           <label>Name <input data-name maxlength="40" value="${esc(draft.name)}" placeholder="e.g. Sunfire"></label>
           <label>Counter <input data-glyph maxlength="2" value="${esc(draft.counter.glyph)}" class="glyph"></label>
-          <label>Color <input type="color" data-color value="${draft.counter.color}"></label>
+          <label>Color <input type="color" data-color value="${esc(draft.counter.color)}"></label>
           ${mode === 'new' ? `<div class="type-toggle"><button data-type="conventional" class="${!solar ? 'on' : ''}">Conventional</button><button data-type="solar" class="${solar ? 'on' : ''}">Solar</button></div>
           <div class="presets">${PRESETS.map((p, i) => `<button data-preset="${i}">${esc(p.name)}</button>`).join('')}</div>` : `<div class="muted">${draft.type === 'solar' ? 'Solar' : 'Conventional'} ship · additions only — nothing can be sold.</div>`}
         </section>

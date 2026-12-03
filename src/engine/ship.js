@@ -73,28 +73,51 @@ export function checkShip(s) {
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
 }
 
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const clampInt = (v, min, max) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, Math.trunc(n)));
+};
+
 /** Validate and normalise an imported object. Throws on invalid files. */
 export function sanitizeShip(o) {
-  if (!o || o.format !== 'spacey-gamey-ship') throw new Error('Not a Spacey Gamey ship file.');
+  if (!o || typeof o !== 'object' || o.format !== 'spacey-gamey-ship') throw new Error('Not a Spacey Gamey ship file.');
   if (!['conventional', 'solar'].includes(o.type)) throw new Error('Unknown ship type.');
+  if (o.items != null && !Array.isArray(o.items)) throw new Error('Invalid items list.');
+  const rawItems = o.items || [];
+  if (rawItems.length > 200) throw new Error('Too many items on ship.');
   const s = newShip(o.type);
-  s.id = typeof o.id === 'string' ? o.id : uid();
+  s.id = typeof o.id === 'string' && SAFE_ID_RE.test(o.id) ? o.id : uid();
   s.name = String(o.name || 'Unnamed').slice(0, 40);
   s.counter = { glyph: String(o.counter?.glyph || 'X').slice(0, 2), color: /^#[0-9a-f]{6}$/i.test(o.counter?.color) ? o.counter.color : s.counter.color };
-  s.hullExtra = Math.max(0, o.hullExtra | 0);
-  s.items = (o.items || []).map((i) => {
-    if (!CATALOG[i.id]) throw new Error('Unknown item: ' + i.id);
-    const c = CATALOG[i.id], it = { uid: typeof i.uid === 'string' ? i.uid : uid(), id: i.id };
-    if (c.costPerDie) it.dice = Math.max(1, Math.min(50, i.dice | 0 || 1));
+  s.hullExtra = clampInt(o.hullExtra, 0, 10000);
+  const seenUids = new Set();
+  s.items = rawItems.map((i) => {
+    if (!i || typeof i !== 'object' || typeof i.id !== 'string' || !Object.hasOwn(CATALOG, i.id)) throw new Error('Unknown item: ' + String(i?.id));
+    const c = CATALOG[i.id];
+    let itemUid = typeof i.uid === 'string' && SAFE_ID_RE.test(i.uid) ? i.uid : uid();
+    if (seenUids.has(itemUid)) itemUid = uid();
+    seenUids.add(itemUid);
+    const it = { uid: itemUid, id: i.id };
+    if (c.costPerDie) it.dice = clampInt(i.dice || 1, 1, 50);
     if (c.charged) it.charger = !!i.charger;
     return it;
   });
-  const a = o.ammo || {};
-  s.ammo = { photon: Math.max(0, a.photon | 0), shell: Math.max(0, a.shell | 0), rocket: Math.max(0, a.rocket | 0), plasma: Math.max(0, a.plasma | 0),
-    nuke: (a.nuke || []).map((n) => ({ thrusters: Math.max(0, Math.min(2, n.thrusters | 0)) })) };
-  s.bank = Math.max(0, o.bank | 0);
-  s.record = { wins: Math.max(0, o.record?.wins | 0), battles: Math.max(0, o.record?.battles | 0) };
-  s.savedAt = o.savedAt || null;
+  const a = o.ammo && typeof o.ammo === 'object' ? o.ammo : {};
+  if (a.nuke != null && !Array.isArray(a.nuke)) throw new Error('Invalid nuclear missile list.');
+  const rawNukes = a.nuke || [];
+  if (rawNukes.length > 200) throw new Error('Too many nuclear missiles.');
+  s.ammo = {
+    photon: clampInt(a.photon, 0, 10000),
+    shell: clampInt(a.shell, 0, 10000),
+    rocket: clampInt(a.rocket, 0, 10000),
+    plasma: clampInt(a.plasma, 0, 10000),
+    nuke: rawNukes.map((n) => ({ thrusters: clampInt(n?.thrusters, 0, 2) })),
+  };
+  s.bank = clampInt(o.bank, 0, 100000000);
+  s.record = { wins: clampInt(o.record?.wins, 0, 1000000), battles: clampInt(o.record?.battles, 0, 1000000) };
+  s.savedAt = typeof o.savedAt === 'string' && o.savedAt.length <= 40 ? o.savedAt : null;
   const { errors } = checkShip(s);
   const bad = errors.filter((e) => !e.startsWith('Give'));
   if (bad.length) throw new Error(bad.join(' '));

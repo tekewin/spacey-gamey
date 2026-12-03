@@ -84,12 +84,12 @@ function hangar(highlight) {
   root.innerHTML = `<div class="screen hangar">
     <header class="bar"><button data-back>◂ Back</button><h2>Hangar</h2><label class="file"><input type="file" accept=".json,application/json" data-import hidden>Import ship file…</label></header>
     <div class="drop" id="drop">Drop a <code>.ship.json</code> file here to import</div>
-    <div class="cards">${ships.map((s) => { const v = shipValue(s); return `<div class="panel scard ${s.id === highlight ? 'hl' : ''}">
+    <div class="cards">${ships.map((s) => { const v = shipValue(s), sid = esc(s.id), scol = esc(s.counter.color); return `<div class="panel scard ${s.id === highlight ? 'hl' : ''}">
         <div class="sc-art">${shipImg(s, { px: 84 })}</div>
-        <div class="sc-head"><span class="glyph" style="color:${s.counter.color};border-color:${s.counter.color}">${esc(s.counter.glyph)}</span><b>${esc(s.name)}</b></div>
+        <div class="sc-head"><span class="glyph" style="color:${scol};border-color:${scol}">${esc(s.counter.glyph)}</span><b>${esc(s.name)}</b></div>
         <div class="row"><span>${s.type === 'solar' ? 'Solar' : 'Conventional'} · Class ${shipClass(v)}</span><b>${fmt(v)} cr</b></div>
         <div class="row"><span>HP ${hullPoints(s)} · Move ${baseMovement(s)}</span><span>Wins ${s.record.wins} · Bank ${fmt(s.bank)}</span></div>
-        <div class="btnrow"><button class="primary" data-battle="${s.id}">Battle ▸</button><button data-up="${s.id}" ${s.bank > 0 ? '' : 'disabled'} title="Spend banked credits">Upgrade</button><button data-exp="${s.id}">Export</button><button class="x" data-del="${s.id}">Delete</button></div>
+        <div class="btnrow"><button class="primary" data-battle="${sid}">Battle ▸</button><button data-up="${sid}" ${s.bank > 0 ? '' : 'disabled'} title="Spend banked credits">Upgrade</button><button data-exp="${sid}">Export</button><button class="x" data-del="${sid}">Delete</button></div>
       </div>`; }).join('') || '<p class="muted">No saved ships yet. Build one, or import a ship file.</p>'}</div></div>`;
   const find = (id) => ships.find((s) => s.id === id);
   let delArm = null;
@@ -174,7 +174,7 @@ function defeat(b) {
   clear(); backdrop('defeat');
   root.innerHTML = `<div class="screen result lose"><div class="panel brief">
     <h2>SHIP DESTROYED</h2><p>${esc(b.ships.human.def.name)} was lost to ${esc(b.ships.ai.def.name)}.</p>
-    <p class="small muted">The enemy was a ${b.ships.ai.def.type} ship. Your saved copy in the hangar is unchanged and can fly again next game.</p>
+    <p class="small muted">The enemy was a ${esc(b.ships.ai.def.type)} ship. Your saved copy in the hangar is unchanged and can fly again next game.</p>
     ${summary(b)}<div class="btnrow"><button class="primary" data-t>Game Over — Title</button></div></div></div>`;
   root.onclick = (e) => { if (e.target.closest('[data-t]')) title(); };
 }

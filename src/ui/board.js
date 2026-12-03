@@ -169,6 +169,7 @@ export class Board {
       t.thrust = Math.max(0.18, t.thrust - dt * 1.5);
       for (const fl of t.flames) fl.scale.set(t.thrust * (0.8 + Math.random() * 0.4), 0.8 + Math.random() * 0.25);
       t.shield.alpha = Math.max(0, t.shield.alpha - dt * 2); t.shield.scale.set(1 + (1 - t.shield.alpha) * 0.15);
+      if (t.shimmer) t.shimmer.alpha = this.shielded[side] ? (0.12 + 0.08 * Math.sin(this.time * 3.2 + ph)) : 0;
     }
     for (const id in this.missiles) { const m = this.missiles[id]; m.blink.alpha = Math.sin(this.time * 12 + +id) > 0 ? 1 : 0.2; const k = (this.time * 1.4 + +id * 0.3) % 1; m.warn.scale.set(0.4 + k * 1.3); m.warn.alpha = (1 - k) * 0.9; }
     for (const p of this.wreck.children) { p.x += p.vx * dt; p.y += p.vy * dt; p.rotation += p.vr * dt; p.vx *= 0.995; p.vy *= 0.995; }
@@ -313,6 +314,17 @@ export class Board {
     this.rangeG.circle(p.x, p.y, R).fill({ color, alpha: 0.04 }).stroke({ width: 6, color, alpha: 0.12 }).circle(p.x, p.y, R).stroke({ width: 1.5, color, alpha: 0.8 });
     for (let i = 0; i < 48; i++) { const a = (i / 48) * Math.PI * 2; this.rangeG.moveTo(p.x + Math.cos(a) * (R - 5), p.y + Math.sin(a) * (R - 5)).lineTo(p.x + Math.cos(a) * R, p.y + Math.sin(a) * R); }
     this.rangeG.stroke({ width: 1, color, alpha: 0.6 });
+    if (target) {
+      const t = hexToPixel(target.col, target.row), dx = t.x - p.x, dy = t.y - p.y, L = Math.hypot(dx, dy);
+      if (L > SIZE) {
+        const inRng = L <= R, lcol = inRng ? 0x5af090 : 0xff5a5a, steps = Math.max(4, Math.floor(L / 14));
+        for (let i = 0; i < steps; i += 2) {
+          const k0 = i / steps, k1 = Math.min(1, (i + 1) / steps);
+          this.rangeG.moveTo(p.x + dx * k0, p.y + dy * k0).lineTo(p.x + dx * k1, p.y + dy * k1);
+        }
+        this.rangeG.stroke({ width: 1.5, color: lcol, alpha: 0.65 });
+      }
+    }
   }
 
   /* ---------- ship tokens ---------- */
@@ -323,6 +335,8 @@ export class Board {
     for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i + 0.12, R = SIZE * 0.98; ring.moveTo(Math.cos(a) * R, Math.sin(a) * R).arc(0, 0, R, a, a + Math.PI / 3 - 0.24); }
     ring.stroke({ width: 1.5, color: col, alpha: 0.7 });
     const shield = new Graphics(); shield.poly(corners(0, 0, SIZE * 1.15)).fill({ color: 0x6fc3ff, alpha: 0.18 }).stroke({ width: 2, color: 0xaee4ff, alpha: 0.9 }); shield.alpha = 0; shield.blendMode = 'add';
+    const shimmer = new Graphics(); shimmer.poly(corners(0, 0, SIZE * 1.08)).stroke({ width: 1.2, color: def.type === 'solar' ? 0xffdf7a : 0x6fc3ff, alpha: 0.9 }); shimmer.alpha = 0; shimmer.blendMode = 'add';
+    const hpArc = new Graphics();
     const body = new Container(), U = SIZE * 0.82, tier = shipTier(def), art = { type: def.type, color: def.counter.color, foe, tier };
     const flames = enginesOf(def.type, foe, tier).map(([x, y]) => {
       const fl = new Graphics(), k = tier === 1 ? 1 : 0.75;
@@ -335,8 +349,8 @@ export class Board {
     const badge = new Container(), t = new Text({ text: def.counter.glyph, style: { fill: col, fontSize: 10, fontWeight: '900', fontFamily: 'Orbitron, monospace' } });
     t.anchor.set(0.5); const bg = new Graphics().circle(0, 0, 8).fill({ color: 0x000000, alpha: 0.85 }).stroke({ width: 1.2, color: col });
     badge.addChild(bg, t); badge.position.set(SIZE * 0.72, SIZE * 0.72);
-    c.addChild(glow, ring, body, shield, badge);
-    Object.assign(c, { glow, ring, body, flames, lights, shield, face: 0, thrust: 0.2, col });
+    c.addChild(glow, ring, hpArc, shimmer, body, shield, badge);
+    Object.assign(c, { glow, ring, hpArc, shimmer, body, flames, lights, shield, face: 0, thrust: 0.2, col });
     return c;
   }
   syncShips(b) {
@@ -351,7 +365,18 @@ export class Board {
       }
       const p = hexToPixel(S.pos.col, S.pos.row), off = side === 'ai' && S.pos.col === b.ships.human.pos.col && S.pos.row === b.ships.human.pos.row ? 7 : 0;
       this.ships[side].position.set(p.x + off, p.y + off); this.ships[side].alpha = 1;
-      this.ships[side].visible = !this.dead.has(side); this.ships[side].hpFrac = hpLeft(S) / hpMax(S);
+      const frac = Math.max(0, Math.min(1, hpLeft(S) / hpMax(S)));
+      this.ships[side].visible = !this.dead.has(side); this.ships[side].hpFrac = frac;
+      const arc = this.ships[side].hpArc;
+      if (arc) {
+        arc.clear();
+        const R = SIZE * 1.18, a0 = -Math.PI * 0.8, span = Math.PI * 1.1;
+        arc.moveTo(Math.cos(a0) * R, Math.sin(a0) * R).arc(0, 0, R, a0, a0 + span).stroke({ width: 2.2, color: 0x0b1620, alpha: 0.65 });
+        if (frac > 0) {
+          const hcol = frac > 0.6 ? 0x39ff8a : frac > 0.3 ? 0xffc94a : 0xff4a4a;
+          arc.moveTo(Math.cos(a0) * R, Math.sin(a0) * R).arc(0, 0, R, a0, a0 + span * frac).stroke({ width: 2.2, color: hcol, alpha: 0.9 });
+        }
+      }
     }
     const ids = new Set(b.missiles.map((m) => m.id));
     for (const [id, g] of Object.entries(this.missiles)) if (!ids.has(+id)) { g.destroy({ children: true }); delete this.missiles[id]; }
@@ -410,6 +435,8 @@ export class Board {
       const ends = form === 'disperser' ? [-0.12, -0.05, 0, 0.05, 0.12].map((d) => { const L = Math.hypot(ex - a.x, ey - a.y), an = Math.atan2(ey - a.y, ex - a.x) + d; return { x: a.x + Math.cos(an) * L, y: a.y + Math.sin(an) * L }; }) : [{ x: ex, y: ey }];
       await this.tween(320, (k) => {
         g.clear(); const grow = Math.min(1, k * 4), fade = k < 0.5 ? 1 : 1 - (k - 0.5) * 2;
+        const flareR = (14 + 8 * Math.sin(k * Math.PI)) * wide * fade;
+        g.moveTo(a.x - flareR, a.y).lineTo(a.x + flareR, a.y).moveTo(a.x, a.y - flareR * 0.6).lineTo(a.x, a.y + flareR * 0.6).stroke({ width: 1.5, color: 0xffffff, alpha: 0.85 * fade });
         for (const e of ends) {
           const tx = a.x + (e.x - a.x) * grow, ty = a.y + (e.y - a.y) * grow;
           g.moveTo(a.x, a.y).lineTo(tx, ty).stroke({ width: 12 * wide, color: col, alpha: 0.12 * fade });

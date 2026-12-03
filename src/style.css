@@ -216,3 +216,18 @@ h2{text-shadow:0 0 14px rgba(88,200,255,.35)}h3{text-shadow:0 0 10px rgba(43,212
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important}}
 .scard .row{padding-right:92px}.scard .btnrow{position:relative}
 .sc-art{top:6px}
+
+/* ============ visual polish, round three ============ */
+.screen:not(.battle)::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:repeating-linear-gradient(0deg,rgba(140,220,255,.018) 0 1px,transparent 1px 3px)}
+.screen:not(.battle)>*{position:relative;z-index:1}
+.panel{position:relative}
+.panel::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(90deg,rgba(88,200,255,.45),rgba(88,200,255,.45)) 0 0/10px 1.5px no-repeat,
+             linear-gradient(180deg,rgba(88,200,255,.45),rgba(88,200,255,.45)) 0 0/1.5px 10px no-repeat,
+             linear-gradient(90deg,rgba(88,200,255,.45),rgba(88,200,255,.45)) 100% 100%/10px 1.5px no-repeat,
+             linear-gradient(180deg,rgba(88,200,255,.45),rgba(88,200,255,.45)) 100% 100%/1.5px 10px no-repeat}
+.wcard{border-left:3px solid rgba(88,200,255,.45)}
+.wcard.wt-beam{border-left-color:#39ff6a}.wcard.wt-beam:hover{box-shadow:0 0 16px rgba(57,255,106,.28);border-color:rgba(57,255,106,.5)}
+.wcard.wt-sol{border-left-color:#ffd21f}.wcard.wt-sol:hover{box-shadow:0 0 16px rgba(255,210,31,.28);border-color:rgba(255,210,31,.55)}
+.wcard.wt-wltb{border-left-color:#ff3a3a}.wcard.wt-wltb:hover{box-shadow:0 0 16px rgba(255,58,58,.32);border-color:rgba(255,58,58,.6)}
+.wcard.wt-nuke{border-left-color:#d06bff}.wcard.wt-nuke:hover{box-shadow:0 0 16px rgba(208,107,255,.28);border-color:rgba(208,107,255,.55)}

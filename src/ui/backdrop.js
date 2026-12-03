@@ -77,6 +77,20 @@ function makeNebula() {
     const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(2,3,10,0.35)'); gr.addColorStop(1, 'rgba(2,3,10,0)');
     g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
   }
+  // distant spiral galaxy
+  g.save(); g.translate(c.width * 0.2, c.height * 0.24); g.rotate(-0.45); g.scale(1, 0.36);
+  g.globalCompositeOperation = 'lighter';
+  const gx = g.createRadialGradient(0, 0, 0, 0, 0, Math.min(c.width, c.height) * 0.24);
+  gx.addColorStop(0, 'rgba(255,240,210,0.42)'); gx.addColorStop(0.22, 'rgba(145,175,255,0.22)'); gx.addColorStop(0.6, 'rgba(130,70,210,0.08)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gx; g.beginPath(); g.arc(0, 0, Math.min(c.width, c.height) * 0.24, 0, 7); g.fill();
+  for (let arm = 0; arm < 2; arm++) {
+    for (let i = 0; i < 28; i++) {
+      const t = i / 28, ang = arm * Math.PI + t * 4.2, rad = t * Math.min(c.width, c.height) * 0.22;
+      g.fillStyle = `rgba(${180 + (t * 60) | 0},${190 - (t * 40) | 0},255,${(1 - t) * 0.16})`;
+      g.beginPath(); g.arc(Math.cos(ang) * rad, Math.sin(ang) * rad, 2 + (1 - t) * 5, 0, 7); g.fill();
+    }
+  }
+  g.restore();
   return c;
 }
 
@@ -142,7 +156,7 @@ function frame(now) {
   if (mode === 'title' && !w) dogfight(g, dt); else if (ships.length) { ships = []; bolts = []; }
   drawStars(layers[2], dt, w);
   if (dimA > 0.01) { g.fillStyle = `rgba(1,2,8,${dimA})`; g.fillRect(0, 0, W, H); }
-  if (mode === 'victory') fireworks(g, dt);
+  if (mode === 'victory') fireworks(g, dt); else if (fw.length) fw = [];
   if (mode === 'defeat') wreckage(g, dt);
   const vg = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.7)');
   g.fillStyle = vg; g.fillRect(0, 0, W, H);
@@ -248,19 +262,45 @@ function dogfight(g, dt) {
 /* ---------- victory fireworks ---------- */
 function fireworks(g, dt) {
   nextFw -= dt;
-  if (nextFw <= 0) {
-    nextFw = rnd(0.35, 1.0); const x = rnd(W * 0.1, W * 0.9), y = rnd(H * 0.1, H * 0.6), hue = rnd(0, 360), n = 60 + ((Math.random() * 50) | 0), two = Math.random() < 0.4;
-    fw.push({ x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, c: `hsl(${hue},100%,85%)`, burst: 1 });
-    for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + rnd(-0.05, 0.05), v = rnd(60, 260) * (two && i % 2 ? 0.55 : 1), life = rnd(1.1, 2.3); fw.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, max: life, c: `hsl(${(hue + (two && i % 2 ? 150 : 0) + rnd(-15, 15)) % 360},100%,${rnd(60, 80)}%)` }); }
+  if (nextFw <= 0 && fw.length < 180) {
+    nextFw = rnd(0.5, 1.1);
+    const x = rnd(W * 0.12, W * 0.88), y = rnd(H * 0.12, H * 0.58), hue = (Math.random() * 360) | 0;
+    const n = 36 + ((Math.random() * 22) | 0), two = Math.random() < 0.45;
+    const c1 = `hsl(${hue},100%,68%)`, c2 = `hsl(${(hue + 150) % 360},100%,68%)`, cCore = `hsl(${hue},100%,88%)`;
+    fw.push({ x, y, vx: 0, vy: 0, life: 0.32, max: 0.32, c: cCore, burst: 1 });
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * 6.283 + rnd(-0.06, 0.06), alt = two && (i & 1), v = rnd(70, 250) * (alt ? 0.58 : 1), life = rnd(1.0, 2.0);
+      fw.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, max: life, c: alt ? c2 : c1 });
+    }
   }
+  if (!fw.length) return;
   g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
-  for (const p of fw) {
-    const ox = p.x, oy = p.y; p.vy += 55 * dt; p.vx *= 0.985; p.vy *= 0.985; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
-    const k = Math.max(0, p.life / p.max); g.globalAlpha = k * (k < 0.3 && Math.random() < 0.4 ? 0.3 : 1); g.strokeStyle = p.c; g.lineWidth = 1.4 + k * 2.2; g.shadowColor = p.c; g.shadowBlur = 6;
-    if (p.burst) { const fg = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, 90); fg.addColorStop(0, p.c); fg.addColorStop(1, 'rgba(0,0,0,0)'); g.globalAlpha = k * 0.8; g.fillStyle = fg; g.beginPath(); g.arc(p.x, p.y, 90, 0, 7); g.fill(); continue; }
-    g.beginPath(); g.moveTo(ox - p.vx * 0.03, oy - p.vy * 0.03); g.lineTo(p.x, p.y); g.stroke();
+  const drag = Math.pow(0.4, dt);
+  let write = 0;
+  for (let i = 0; i < fw.length; i++) {
+    const p = fw[i];
+    p.life -= dt;
+    if (p.life <= 0) continue;
+    fw[write++] = p;
+    const k = p.life / p.max;
+    if (p.burst) {
+      const r = 75 * (1.2 - k * 0.5);
+      g.fillStyle = p.c;
+      g.globalAlpha = k * 0.22; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill();
+      g.globalAlpha = k * 0.45; g.beginPath(); g.arc(p.x, p.y, r * 0.42, 0, 7); g.fill();
+      continue;
+    }
+    const ox = p.x, oy = p.y;
+    p.vy += 55 * dt; p.vx *= drag; p.vy *= drag; p.x += p.vx * dt; p.y += p.vy * dt;
+    const alpha = k * (k < 0.3 && Math.random() < 0.35 ? 0.3 : 1);
+    const tx = ox - p.vx * 0.032, ty = oy - p.vy * 0.032;
+    // Soft additive outer glow + crisp bright core (no expensive shadowBlur)
+    g.strokeStyle = p.c; g.globalAlpha = alpha * 0.35; g.lineWidth = 4.5 * k + 1.5;
+    g.beginPath(); g.moveTo(tx, ty); g.lineTo(p.x, p.y); g.stroke();
+    g.strokeStyle = '#ffffff'; g.globalAlpha = alpha * 0.85; g.lineWidth = 1.4 * k + 0.6;
+    g.beginPath(); g.moveTo(tx, ty); g.lineTo(p.x, p.y); g.stroke();
   }
-  fw = fw.filter((p) => p.life > 0);
+  fw.length = write;
   g.restore(); g.globalAlpha = 1;
 }
 
